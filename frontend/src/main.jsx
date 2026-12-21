@@ -6,7 +6,7 @@ import { auditRoleLabel, describeAuditEntry, formatTimestamp } from './lib/audit
 import PieChart from './components/PieChart.jsx'
 import { downloadPlayerCardsPdf } from './lib/player-cards.js'
 import { downloadStandingsPdf } from './lib/standings-pdf.js'
-import { GAME_TYPES, gameTypeLabel, gameTypeRules, gameTypeSymbol, levelsOf, listProgressionChart, listScaleOptions, matadorsLabel, outcomeLabel, playerProgressChart, PROGRESS_SCALES, roundAccounts, scaleStep, shortDate, standingsProgressChart, withLevelChain, withStep } from './lib/skat.js'
+import { GAME_TYPES, gameTypeLabel, gameTypeRules, gameTypeSymbol, levelsOf, listProgressionChart, listScaleOptions, matadorsLabel, outcomeLabel, playerProgressChart, PROGRESS_SCALES, roundAccounts, scaleStep, shortDate, standingsProgressChart, unplayedLabel, withLevelChain, withStep } from './lib/skat.js'
 import { setDesktopOverride, useMobile } from './lib/useMedia.js'
 // Die Schriften liegen im Paket und kommen vom eigenen Server: kein Aufruf bei
 // einem Dritten, bevor die Seite steht – und die Content-Security-Policy braucht
@@ -199,7 +199,7 @@ function errorNotice(error) {
   return error?.sessionRejected ? '' : error?.message ?? ''
 }
 
-const initialGame = { passedOut: false, declarer: '', gameType: '', hand: false, schneiderAnnounced: false, schwarzAnnounced: false, offen: false, matadors: { suit: 'WITH', count: 1 }, schneider: false, schwarz: false, won: true, note: '' }
+const initialGame = { passedOut: false, timedOut: false, declarer: '', gameType: '', hand: false, schneiderAnnounced: false, schwarzAnnounced: false, offen: false, matadors: { suit: 'WITH', count: 1 }, schneider: false, schwarz: false, won: true, note: '' }
 // Die Stufen bauen aufeinander auf: erst wird angesagt, dann gespielt (siehe
 // `withLevelChain`). Ein höherer Schritt holt die darunterliegenden mit.
 const ANNOUNCED_CHAIN = ['hand', 'schneiderAnnounced', 'schwarzAnnounced', 'offen']
@@ -1287,7 +1287,7 @@ function TournamentStats({ tournament, token, lists = [] }) {
   const featureByKey = new Map((stats?.features ?? []).map((feature) => [feature.key, feature]))
   const featureFor = (key) => featureByKey.get(key) ?? { key, total: 0, byGameType: [] }
   const featureCell = (key, gameType) => featureFor(key).byGameType.find((entry) => entry.gameType === gameType) ?? { count: 0, won: 0, share: null, winShare: null }
-  const outcomeShares = [stats?.outcomes.wonShare, stats?.outcomes.lostShare, stats?.outcomes.passedOutShare]
+  const outcomeShares = [stats?.outcomes.wonShare, stats?.outcomes.lostShare, stats?.outcomes.passedOutShare, stats?.outcomes.timedOutShare]
   const outcomeSum = outcomeShares.every((value) => value !== null && value !== undefined)
     ? outcomeShares.reduce((sum, value) => sum + value, 0)
     : null
@@ -1308,23 +1308,25 @@ function TournamentStats({ tournament, token, lists = [] }) {
     {!stats && !error && <Skeleton lines={5} />}
     {stats && <>
       <div className="stats-row tournament-overview">
-        <div className="stat"><span>Spiele insgesamt</span><strong>{stats.totalGames}</strong><small>{stats.passedOutGames} eingepasst</small></div>
+        <div className="stat"><span>Spiele insgesamt</span><strong>{stats.totalGames}</strong><small>{stats.passedOutGames} eingepasst · {stats.timedOutGames} Zeit ausgelaufen</small></div>
         <div className="stat"><span>Alleinspiele</span><strong>{stats.playedGames}</strong><small>gewonnen oder verloren</small></div>
         <div className="stat"><span>Gewinnquote Alleinspieler</span><strong>{percentLabel(winShare)}</strong><small>{stats.outcomes.won} von {stats.playedGames} entschiedenen Spielen</small></div>
         <div className="stat"><span>Spieltage</span><strong>{stats.matchdaysCounted}</strong><small>aus {stats.listsCounted} gewerteten Listen</small></div>
       </div>
 
       <section className="player-panel outcome-panel">
-        <div className="section-heading"><div><span className="eyebrow">Alle Runden</span><h2>Gewonnen, verloren, eingepasst</h2></div><span className="dealer-note">Summe {outcomeSum === null ? '–' : `${outcomeSum.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`}</span></div>
+        <div className="section-heading"><div><span className="eyebrow">Alle Runden</span><h2>Gewonnen, verloren, nicht gespielt</h2></div><span className="dealer-note">Summe {outcomeSum === null ? '–' : `${outcomeSum.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`}</span></div>
         <div className="outcome-grid">
           <div className="outcome-card won"><span>Gewonnen</span><strong>{percentLabel(stats.outcomes.wonShare)}</strong><small>{stats.outcomes.won} Spiele</small></div>
           <div className="outcome-card lost"><span>Verloren</span><strong>{percentLabel(stats.outcomes.lostShare)}</strong><small>{stats.outcomes.lost} Spiele</small></div>
           <div className="outcome-card passed"><span>Eingepasst</span><strong>{percentLabel(stats.outcomes.passedOutShare)}</strong><small>{stats.outcomes.passedOut} Spiele</small></div>
+          <div className="outcome-card timed-out"><span>Zeit ausgelaufen</span><strong>{percentLabel(stats.outcomes.timedOutShare)}</strong><small>{stats.outcomes.timedOut} Spiele</small></div>
         </div>
         <div className="outcome-meter" aria-hidden="true">
           <i className="won" style={{ width: `${stats.outcomes.wonShare ?? 0}%` }} />
           <i className="lost" style={{ width: `${stats.outcomes.lostShare ?? 0}%` }} />
           <i className="passed" style={{ width: `${stats.outcomes.passedOutShare ?? 0}%` }} />
+          <i className="timed-out" style={{ width: `${stats.outcomes.timedOutShare ?? 0}%` }} />
         </div>
       </section>
 
@@ -1493,6 +1495,7 @@ function PlayerView({ player, standing, tournament, token, lists = [], rankings 
           {item('Anteil Alleinspieler', percentLabel(stats.roles.declarerShare), `${stats.roles.declarer} × selbst gespielt`)}
           {item('Anteil Gegenspieler', percentLabel(stats.roles.defenderShare), `${stats.roles.defender} × als Gegenspieler`)}
           {item('Anteil Eingepasst', percentLabel(stats.roles.passedOutShare), `${stats.roles.passedOut} × ohne Spiel`)}
+          {item('Anteil Zeit ausgelaufen', percentLabel(stats.roles.timedOutShare), `${stats.roles.timedOut} × ohne Spiel`)}
           {item('Spiele am Tisch', stats.roles.played, 'seine gesamten Spiele')}
         </div>}
       </section>
@@ -1661,6 +1664,10 @@ function ListWorkspace({ list, tournament, role, token, onBack, onDeleted, onLog
   const [results, setResults] = useState(null)
   const [scale, setScale] = useState('round')
   const [customScale, setCustomScale] = useState(5)
+  // „Normal“ führt in Schritten durch ein Spiel, „Schnell“ zeigt alles auf einer Seite.
+  const [entryStyle, setEntryStyle] = useState(() => (localStorage.getItem(ENTRY_STYLE_KEY) === 'quick' ? 'quick' : 'normal'))
+  function chooseEntryStyle(next) { setEntryStyle(next); localStorage.setItem(ENTRY_STYLE_KEY, next) }
+  const GameEntry = entryStyle === 'quick' ? QuickGameEntry : GameWizard
 
   // Spiele sind korrigierbar, solange die Liste es zulässt: für Mitglieder heißt
   // das „offen und heute“, für den Admin immer – auch nach dem Schließen. Der
@@ -1750,16 +1757,16 @@ function ListWorkspace({ list, tournament, role, token, onBack, onDeleted, onLog
     {notice && <div className="success-message">{notice}</div>}
     {problem && <div className="error-message workspace-problem" role="alert">{problem}</div>}
     <div className="workspace-grid workspace-grid-with-game-action">
-      <GameTable list={list} rounds={rounds} results={results} canEdit={canEdit} onSelect={setDetailGame} onEdit={(game) => { setProblem(''); setEditingGame(game); setShowWizard(true) }}>
+      <GameTable list={list} rounds={rounds} results={results} canEdit={canEdit} entryStyle={entryStyle} onEntryStyle={chooseEntryStyle} onSelect={setDetailGame} onEdit={(game) => { setProblem(''); setEditingGame(game); setShowWizard(true) }}>
         <ProgressChart eyebrow="Punkteentwicklung" title="Kontoverlauf dieser Liste" note="Punktekonto nach jedem Spiel dieser Liste – mit den Boni (+50 / −50 und der Gegnerbonus für verlorene Spiele der Mitspieler). Der letzte Punkt ist der Gesamtstand der Liste; eine Zeile der Tabelle antippen zeigt alle Details." labels={chart.labels} series={chart.series} scale={scale} onScale={setScale} scales={scaleOptions}>
           {scale === 'custom' && <label className="chart-custom">Spiele je Punkt<input type="number" min="1" max="99" value={customScale} onChange={(event) => setCustomScale(event.target.value)} /></label>}
         </ProgressChart>
       </GameTable>
     </div>
-    {showWizard && <GameWizard list={list} existingGame={editingGame} token={token} tournamentId={tournament.id} error={problem} onClose={() => { setShowWizard(false); setEditingGame(null); setProblem('') }} onSave={saveGame} />}
+    {showWizard && <GameEntry list={list} existingGame={editingGame} token={token} tournamentId={tournament.id} error={problem} onClose={() => { setShowWizard(false); setEditingGame(null); setProblem('') }} onSave={saveGame} />}
     {confirmDelete && <ConfirmSheet title="Liste löschen?" text="Diese Liste und alle ihre Spiele werden entfernt. Das lässt sich nicht rückgängig machen." confirmLabel="Liste löschen" onCancel={() => setConfirmDelete(false)} onConfirm={removeList} />}
     {confirmSubmit && <ConfirmSheet title="Liste abgeben?" text="Willst du die Liste wirklich abgeben? Sind sich alle Spieler über das Ergebnis einig?" confirmLabel="Liste abgeben" onCancel={() => setConfirmSubmit(false)} onConfirm={() => { setConfirmSubmit(false); updateList('submit') }} />}
-    {confirmGame && <ConfirmSheet title={`Spiel ${confirmGame.position} löschen?`} text={confirmGame.passedOut ? 'Das eingepasste Spiel wird aus der Liste entfernt. Die übrigen Spiele behalten ihre Nummer und ihren Geber.' : `Das Spiel von ${confirmGame.declarer} wird aus der Liste entfernt. Die übrigen Spiele behalten ihre Nummer und ihren Geber.`} confirmLabel="Spiel löschen" onCancel={() => setConfirmGame(null)} onConfirm={removeGame} />}
+    {confirmGame && <ConfirmSheet title={`Spiel ${confirmGame.position} löschen?`} text={confirmGame.passedOut ? 'Das Spiel ohne Alleinspieler wird aus der Liste entfernt. Die übrigen Spiele behalten ihre Nummer und ihren Geber.' : `Das Spiel von ${confirmGame.declarer} wird aus der Liste entfernt. Die übrigen Spiele behalten ihre Nummer und ihren Geber.`} confirmLabel="Spiel löschen" onCancel={() => setConfirmGame(null)} onConfirm={removeGame} />}
     {detailGame && <GameDetail list={list} game={detailGame} round={detailRound} canDelete={canEdit && detailGame.position === lastGamePosition} onClose={() => setDetailGame(null)} onEdit={canEdit ? () => { setProblem(''); setDetailGame(null); setEditingGame(detailGame); setShowWizard(true) } : null} onDelete={canEdit && detailGame.position === lastGamePosition ? () => { setConfirmGame(detailGame); setDetailGame(null) } : null} />}
     {showSettings && <ListSettingsModal token={token} tournament={tournament} list={list} onClose={() => setShowSettings(false)} onSaved={(updated) => { onUpdated(updated); setShowSettings(false); succeed('Tisch und Serie wurden gespeichert.') }} />}
   </Shell>
@@ -1767,6 +1774,8 @@ function ListWorkspace({ list, tournament, role, token, onBack, onDeleted, onLog
 
 /** Die gewählte Darstellung des Spielprotokolls merkt sich der Browser. */
 const TABLE_STYLE_KEY = 'skatis-table-style'
+/** Ebenso die gewählte Oberfläche zum Eintragen und Bearbeiten eines Spiels. */
+const ENTRY_STYLE_KEY = 'skatis-entry-style'
 
 /**
  * Handy: das klassische Protokoll als Blöcke. Je Spiel steht erst die Zeile des
@@ -1774,7 +1783,7 @@ const TABLE_STYLE_KEY = 'skatis-table-style'
  * Spieler wie in der Tabelle am Bildschirm: Spielpunkte, gewonnene und verlorene
  * Alleinspiele – gefüllt wird immer die Spalte des Alleinspielers.
  */
-function ClassicGames({ games, lineup, roundValue, passedOutCounts, canEdit, onEdit, onSelect }) {
+function ClassicGames({ games, lineup, roundValue, unplayedCounts, canEdit, onEdit, onSelect }) {
   if (!games.length) return <p className="chart-note">Noch keine Spiele eingetragen. Der erste Eintrag beginnt mit dem Geber aus Platz 1.</p>
   return <div className="classic-games">
     {games.map((game, index) => {
@@ -1784,7 +1793,7 @@ function ClassicGames({ games, lineup, roundValue, passedOutCounts, canEdit, onE
       return <div key={game.id} className={`classic-game card-enter${roundEnd ? ' round-end' : ''}`} style={{ '--i': index }} role="button" tabIndex={0} title="Spieldetails anzeigen" onClick={() => onSelect(game)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(game) } }}>
         <div className="classic-game-head">
           <span className="classic-round">Spiel {game.position}</span>
-          <span className="classic-kind">{game.passedOut ? 'Eingepasst' : <>{gameTypeLabel(game.gameType)}{levelsOf(game).map((level) => <span key={level.key} className={`level-badge ${level.announced ? 'announced' : ''}`} title={level.title}>{level.short}</span>)}</>}</span>
+          <span className="classic-kind">{game.passedOut ? unplayedLabel(game) : <>{gameTypeLabel(game.gameType)}{levelsOf(game).map((level) => <span key={level.key} className={`level-badge ${level.announced ? 'announced' : ''}`} title={level.title}>{level.short}</span>)}</>}</span>
           {!game.passedOut && <span className="classic-matadors">{matadorsLabel(game)}</span>}
           <span className="classic-points">{game.passedOut ? '—' : <>{game.positiveGameValue ? `+${game.positiveGameValue}` : null}{game.negativeGameValue ? `−${game.negativeGameValue}` : null}</>}</span>
           {canEdit && <button className="icon-button game-card-edit" title="Spiel bearbeiten" onClick={(event) => { event.stopPropagation(); onEdit(game) }}><Pencil size={15} /></button>}
@@ -1799,7 +1808,7 @@ function ClassicGames({ games, lineup, roundValue, passedOutCounts, canEdit, onE
           <span className="classic-label">Verl.</span>
           {lineup.map((name) => cell(name, 'lost', game.won === false))}
         </div>
-        {game.passedOut && <span className="classic-passed">{passedOutCounts.get(game.id)}. eingepasstes Spiel</span>}
+        {game.passedOut && <span className="classic-passed">{game.timedOut ? `${unplayedCounts.get(game.id)}. Spiel mit „Zeit ausgelaufen“` : `${unplayedCounts.get(game.id)}. eingepasstes Spiel`}</span>}
       </div>
     })}
   </div>
@@ -1810,7 +1819,7 @@ function ClassicGames({ games, lineup, roundValue, passedOutCounts, canEdit, onE
  * Zahlen wie die Abschlusszeilen der Tabelle (Spielpunkte, ±50 für gewonnene und
  * verlorene Spiele, Gegenspiele, Endergebnis) und dazu die Zähler.
  */
-function ClassicSummary({ players = [], passedOutCount = 0 }) {
+function ClassicSummary({ players = [], passedOutCount = 0, timedOutCount = 0 }) {
   return <div className="classic-summary">
     <span className="eyebrow">Ergebnistabelle</span>
     {players.map((player) => <div key={player.name} className="classic-summary-row">
@@ -1821,11 +1830,11 @@ function ClassicSummary({ players = [], passedOutCount = 0 }) {
       <span className="classic-summary-value"><small>Endergebnis</small><strong className={player.total > 0 ? 'up' : player.total < 0 ? 'down' : ''}>{signedValue(player.total)}</strong></span>
       <span className="classic-summary-value"><small>Spieleschnitt</small><strong>{gameAverage(player)}</strong></span>
     </div>)}
-    <small className="game-summary-note">Eingepasste Spiele: {passedOutCount}</small>
+    <small className="game-summary-note">Eingepasste Spiele: {passedOutCount} · Zeit ausgelaufen: {timedOutCount}</small>
   </div>
 }
 
-function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit, onSelect, children }) {
+function GameTable({ list, rounds = [], results = null, canEdit = false, entryStyle, onEntryStyle, onEdit, onSelect, children }) {
   const games = list.games || []
   const lineup = (list.players || []).map((player) => player.name)
   const roundsByPosition = new Map(rounds.map((round) => [round.position, round]))
@@ -1842,15 +1851,15 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
   const orderedGames = games
   function chooseStyle(next) { setStyle(next); localStorage.setItem(TABLE_STYLE_KEY, next) }
   const roundValue = (game, name, field) => roundsByPosition.get(game.position)?.[field]?.[name]
-  const columns = (classic ? 6 + lineup.length * 3 : 7) + (canEdit ? 1 : 0)
-  // Das wievielte eingepasstes Spiel ist eine Zeile? Nur die eingepassten Zeilen
-  // bekommen eine Zahl – gezählt wird in der Reihenfolge der Liste.
-  const passedOutCounts = new Map()
+  const columns = (classic ? 7 + lineup.length * 3 : 7) + (canEdit ? 1 : 0)
+  // Das wievielte eingepasste Spiel ist eine Zeile – oder das wievielte mit „Zeit
+  // ausgelaufen“? Beide zählen getrennt, jeweils in der Reihenfolge der Liste.
+  const unplayedCounts = new Map()
   let passedOut = 0
+  let timedOut = 0
   for (const game of games) {
     if (!game.passedOut) continue
-    passedOut += 1
-    passedOutCounts.set(game.id, passedOut)
+    unplayedCounts.set(game.id, game.timedOut ? (timedOut += 1) : (passedOut += 1))
   }
   const playersByName = new Map((results?.players ?? []).map((player) => [player.name, player]))
   /** Ein Summenwert eines Spielers aus der Ergebnistabelle – ohne Eintrag 0. */
@@ -1875,19 +1884,19 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
     <div className="panel-heading">
       <div><span className="eyebrow">Spielprotokoll</span><h2>{list.gameCount || games.length} Spiele</h2></div>
       <div className="panel-tools">
-        <TableStyleSwitch value={style} onChange={chooseStyle} />
+        <TableStyleSwitch value={style} onChange={chooseStyle} /><EntryStyleSwitch value={entryStyle} onChange={onEntryStyle} />
         <span className="dealer-note">{classic ? 'Spielpunkte noch ohne die +50 / −50 und ohne Gegnerbonus' : 'Zeile antippen für Details'}</span>
       </div>
     </div>
-    <p className="table-style-note">Klassisch und Modern sind nur zwei Darstellungen – an der Wertung und den Punkten ändert sich nichts.</p>
-    {classic ? <ClassicGames games={orderedGames} lineup={lineup} roundValue={roundValue} passedOutCounts={passedOutCounts} canEdit={canEdit} onEdit={onEdit} onSelect={onSelect} /> : <div className="game-cards">
+    <p className="table-style-note">Klassisch und Modern sind nur zwei Darstellungen, Normal und Schnell nur zwei Wege, ein Spiel einzutragen – an der Wertung und den Punkten ändert sich nichts.</p>
+    {classic ? <ClassicGames games={orderedGames} lineup={lineup} roundValue={roundValue} unplayedCounts={unplayedCounts} canEdit={canEdit} onEdit={onEdit} onSelect={onSelect} /> : <div className="game-cards">
       {orderedGames.length ? orderedGames.map((game, index) => {
         const delta = game.passedOut ? null : roundValue(game, game.declarer, 'delta') ?? null
         const roundEnd = lineup.length > 0 && game.position % lineup.length === 0
         return <div key={game.id} className={`game-card card-enter${roundEnd ? ' round-end' : ''}`} style={{ '--i': index }} role="button" tabIndex={0} title="Spieldetails anzeigen" onClick={() => onSelect(game)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(game) } }}>
           <div className="game-card-head">
             <span className="game-card-round">Spiel {game.position}</span>
-            <span className="game-card-kind">{game.passedOut ? 'Eingepasst' : <>{gameTypeLabel(game.gameType)}{levelsOf(game).map((level) => <span key={level.key} className={`level-badge ${level.announced ? 'announced' : ''}`} title={level.title}>{level.short}</span>)}</>}</span>
+            <span className="game-card-kind">{game.passedOut ? unplayedLabel(game) : <>{gameTypeLabel(game.gameType)}{levelsOf(game).map((level) => <span key={level.key} className={`level-badge ${level.announced ? 'announced' : ''}`} title={level.title}>{level.short}</span>)}</>}</span>
             <span className={`game-card-result ${game.passedOut ? 'muted' : game.won ? 'won' : 'lost'}`}>{game.passedOut ? '—' : outcomeLabel(game)}</span>
             {canEdit && <button className="icon-button game-card-edit" title="Spiel bearbeiten" onClick={(event) => { event.stopPropagation(); onEdit(game) }}><Pencil size={15} /></button>}
           </div>
@@ -1899,7 +1908,7 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
         </div>
       }) : <p className="chart-note">Noch keine Spiele eingetragen. Der erste Eintrag beginnt mit dem Geber aus Platz 1.</p>}
     </div>}
-    {summary && (classic ? <ClassicSummary players={results.players} passedOutCount={results.passedOutCount} /> : <div className="game-summary">
+    {summary && (classic ? <ClassicSummary players={results.players} passedOutCount={results.passedOutCount} timedOutCount={results.timedOutCount} /> : <div className="game-summary">
       <span className="eyebrow">Endergebnis</span>
       {results.players.map((player) => <div key={player.name} className="game-summary-row"><span>{player.name}</span><span className="muted">{player.won} / {player.lost} / {player.opponentWon}</span><strong className={player.total > 0 ? 'up' : player.total < 0 ? 'down' : ''}>{signedValue(player.total)}</strong></div>)}
       <small className="game-summary-note">Gewonnene / verlorene Alleinspiele / Gegenspiele</small>
@@ -1911,11 +1920,11 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
     <div className="panel-heading">
       <div><span className="eyebrow">Spielprotokoll</span><h2>{list.gameCount || games.length} Spiele</h2></div>
       <div className="panel-tools">
-        <TableStyleSwitch value={style} onChange={chooseStyle} />
+        <TableStyleSwitch value={style} onChange={chooseStyle} /><EntryStyleSwitch value={entryStyle} onChange={onEntryStyle} />
         <span className="dealer-note">{classic ? 'Spielpunkte noch ohne die +50 / −50 und ohne Gegnerbonus · Zeile antippen für Details' : 'Geberfolge läuft automatisch · Zeile antippen für Details'}</span>
       </div>
     </div>
-    <p className="table-style-note">Klassisch und Modern sind nur zwei Darstellungen – an der Wertung und den Punkten ändert sich nichts.</p>
+    <p className="table-style-note">Klassisch und Modern sind nur zwei Darstellungen, Normal und Schnell nur zwei Wege, ein Spiel einzutragen – an der Wertung und den Punkten ändert sich nichts.</p>
     <div className="table-wrap"><table>
       <thead>
         <tr>
@@ -1925,7 +1934,8 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
             <th>#</th><th>Geber</th><th>Alleinspieler</th><th>Spielart</th><th>Spitzen</th><th className="num">+/−</th><th>Ausgang</th>
           </>}
           {classic && lineup.map((name) => <th key={name} className="player-column" colSpan={3}>{name}</th>)}
-          {classic && <th rowSpan={2} className="passed-col" title="Das wievielte eingepasstes Spiel dieser Liste">Eingepasst</th>}
+          {classic && <th rowSpan={2} className="passed-col" title="Das wievielte eingepasste Spiel dieser Liste">Eingepasst</th>}
+          {classic && <th rowSpan={2} className="passed-col" title="Das wievielte Spiel mit „Zeit ausgelaufen“ dieser Liste">Zeit ausgelaufen</th>}
           {canEdit && <th className={classic ? 'sep' : undefined} rowSpan={classic ? 2 : undefined} />}
         </tr>
         {classic && <tr>{lineup.map((name) => <React.Fragment key={name}><th className="sub" title={`Spielpunkte von ${name} nach diesem Spiel – ohne die +50 / −50 und ohne Gegnerbonus`}>Spielpunkte</th><th className="sub" title={`Gewonnene Alleinspiele von ${name} bis hierher`}>Gew</th><th className="sub" title={`Verlorene Alleinspiele von ${name} bis hierher`}>Verl</th></React.Fragment>)}</tr>}
@@ -1941,7 +1951,7 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
           </> : <>
             <td className="round">{game.position}</td>
             <td>{game.dealer}</td>
-            <td>{game.passedOut ? <span className="muted">Eingepasst</span> : game.declarer}</td>
+            <td>{game.passedOut ? <span className="muted">{unplayedLabel(game)}</span> : game.declarer}</td>
             {gameTypeCell(game)}
             <td>{matadorsLabel(game)}</td>
             {signedCell(game)}
@@ -1955,7 +1965,8 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
               <td className="spiel-count">{declarer && game.won === false ? roundValue(game, name, 'lost') ?? '' : ''}</td>
             </React.Fragment>
           })}
-          {classic && <td className="value-cell passed-col">{passedOutCounts.get(game.id) ?? ''}</td>}
+          {classic && <td className="value-cell passed-col">{game.timedOut ? '' : unplayedCounts.get(game.id) ?? ''}</td>}
+          {classic && <td className="value-cell passed-col">{game.timedOut ? unplayedCounts.get(game.id) ?? '' : ''}</td>}
           {canEdit && <td className={classic ? 'sep' : undefined}><button className="icon-button" title="Spiel bearbeiten" onClick={(event) => { event.stopPropagation(); onEdit(game) }}><Pencil size={15} /></button></td>}
         </tr>) : <tr><td colSpan={columns}><div className="table-empty"><ClipboardList size={22} /><span>Noch keine Spiele eingetragen.</span><small>Der erste Eintrag beginnt mit dem Geber aus Platz 1.</small></div></td></tr>}
         {summary && <>
@@ -1967,11 +1978,13 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
               <td className="value-cell spiel-count">{playerSum(name, (player) => player.lost)}</td>
             </React.Fragment>)}
             <td className="value-cell passed-col" title="Eingepasste Spiele dieser Liste">{results.passedOutCount}</td>
+            <td className="value-cell passed-col" title="Spiele mit „Zeit ausgelaufen“ dieser Liste">{results.timedOutCount}</td>
             {canEdit && <td className="sep" />}
           </tr>
           <tr className="summary">
             <td className="summary-label" colSpan={5}>(+ gewonnene - verlorene Spiele) * 50</td>
             {lineup.map((name) => <td key={name} className="value-cell spielpunkte" colSpan={3}>{signedValue(playerSum(name, (player) => player.wonBonus + player.lossPenalty))}</td>)}
+            <td className="passed-col" />
             <td className="passed-col" />
             {canEdit && <td className="sep" />}
           </tr>
@@ -1979,17 +1992,20 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
             <td className="summary-label" colSpan={5}>Punkte durch gewonnene Gegenspiele</td>
             {lineup.map((name) => <td key={name} className="value-cell spielpunkte" colSpan={3}>{signedValue(playerSum(name, (player) => player.opponentBonus))}</td>)}
             <td className="passed-col" />
+            <td className="passed-col" />
             {canEdit && <td className="sep" />}
           </tr>
           <tr className="summary">
             <td className="summary-label" colSpan={5}>Endergebnis</td>
             {lineup.map((name) => <td key={name} className="value-cell spielpunkte" colSpan={3}>{signedValue(playerSum(name, (player) => player.total))}</td>)}
             <td className="passed-col" />
+            <td className="passed-col" />
             {canEdit && <td className="sep" />}
           </tr>
           <tr className="summary">
             <td className="summary-label" colSpan={5}>Spieleschnitt</td>
             {lineup.map((name) => <td key={name} className="value-cell spielpunkte" colSpan={3}>{gameAverage(playersByName.get(name) ?? { total: 0, gamesPlayed: 0 })}</td>)}
+            <td className="passed-col" />
             <td className="passed-col" />
             {canEdit && <td className="sep" />}
           </tr>
@@ -2007,11 +2023,21 @@ function GameTable({ list, rounds = [], results = null, canEdit = false, onEdit,
  */
 function TableStyleSwitch({ value, onChange }) {
   const classic = value === 'classic'
-  const action = classic ? 'Moderne Darstellung des Spielprotokolls zeigen' : 'Klassische Darstellung des Spielprotokolls zeigen'
-  return <button type="button" className={`table-style ${classic ? 'classic' : ''}`} title={action} aria-label={action} aria-pressed={classic} onClick={() => onChange(classic ? 'modern' : 'classic')}>
-    <span className={classic ? '' : 'active'}>Modern</span>
+  return <StyleSwitch on={classic} off="Modern" onLabel="Klassisch" action={classic ? 'Moderne Darstellung des Spielprotokolls zeigen' : 'Klassische Darstellung des Spielprotokolls zeigen'} onToggle={() => onChange(classic ? 'modern' : 'classic')} />
+}
+
+/** Schalter für „Spiel eintragen“: links in Schritten, rechts alles auf einer Seite. */
+function EntryStyleSwitch({ value, onChange }) {
+  const quick = value === 'quick'
+  return <StyleSwitch on={quick} label="Eintragen:" off="Normal" onLabel="Schnell" action={quick ? 'Spiele in Schritten eintragen' : 'Spiele auf einer Seite eintragen'} onToggle={() => onChange(quick ? 'normal' : 'quick')} />
+}
+
+function StyleSwitch({ on, label, off, onLabel, action, onToggle }) {
+  return <button type="button" className={`table-style ${on ? 'on' : ''}`} title={action} aria-label={action} aria-pressed={on} onClick={onToggle}>
+    {label && <span>{label}</span>}
+    <span className={on ? '' : 'active'}>{off}</span>
     <span className="switch"><i /></span>
-    <span className={classic ? 'active' : ''}>Klassisch</span>
+    <span className={on ? 'active' : ''}>{onLabel}</span>
   </button>
 }
 
@@ -2078,7 +2104,7 @@ function GameDetail({ list, game, round, canDelete, onClose, onEdit, onDelete })
       <button className="modal-close" onClick={onClose}><X size={18} /></button>
       <span className="eyebrow">{list.matchday} · Serie {list.series}{list.tableLabelVisible ? list.tableLabel : ''} · Tisch {list.table}</span>
       <h2>Spiel {game.position}: {outcomeLabel(game)}</h2>
-      <p className="modal-copy">{game.passedOut ? `Eingepasst – ${game.dealer} gab. In diesem Spiel gab es keinen Alleinspieler.` : `${game.declarer} spielte allein, ${game.dealer} war Geber.`}</p>
+      <p className="modal-copy">{game.passedOut ? `${unplayedLabel(game)} – ${game.dealer} gab. In diesem Spiel gab es keinen Alleinspieler.` : `${game.declarer} spielte allein, ${game.dealer} war Geber.`}</p>
       <div className="modal-actions detail-actions">{onDelete && <button type="button" className="secondary-button danger" onClick={onDelete}><Trash2 size={16} /> Löschen</button>}<button type="button" className="secondary-button" onClick={onClose}>Schließen</button>{onEdit && <button type="button" className="primary-button" onClick={onEdit}><Pencil size={16} /> Spiel bearbeiten</button>}</div>
       <div className="detail-grid">
         <div className="detail-item"><span>Spielart</span><strong>{gameTypeLabel(game.gameType)}</strong>{levels.length > 0 && <div className="level-badges">{levels.map((level) => <span key={level.key} className={`level-badge ${level.announced ? 'announced' : ''}`} title={level.title}>{level.short}</span>)}</div>}</div>
@@ -2093,7 +2119,7 @@ function GameDetail({ list, game, round, canDelete, onClose, onEdit, onDelete })
       {!game.passedOut && round && <table className="detail-table"><thead><tr><th>Spieler</th><th>Konto vorher</th><th>Dieses Spiel</th><th>Konto nachher</th></tr></thead><tbody>{lineup.map((name) => <tr key={name} className={name === game.declarer ? 'declarer' : ''}><td>{name}{name === game.declarer && <span className="declarer-flag">Alleinspieler</span>}</td><td>{before[name] ?? 0}</td><td className={delta[name] > 0 ? 'delta-up' : delta[name] < 0 ? 'delta-down' : 'muted'}>{delta[name] === 0 ? '0' : signedValue(delta[name])}</td><td><strong>{after[name] ?? 0}</strong></td></tr>)}</tbody></table>}
       {!game.passedOut && !round && <p className="detail-note">Der Spielstand wird gerade vom Server geladen …</p>}
       {ownResult !== null && <p className="detail-note">{`${game.won ? `Spielwert ${ownValue}` : `Doppelter Spielwert ${ownValue}`} plus ${ownBonus} = ${signedValue(ownResult)} für ${game.declarer} – das ist die Zahl aus der "+/−"-Spalte des Spielprotokolls.`}</p>}
-      <p className="detail-note">{game.passedOut ? 'Ein eingepasstes Spiel verändert kein Konto.' : 'Ein gewonnenes Alleinspiel bringt den Spielwert plus 50, ein verlorenes kostet den doppelten Spielwert plus 50. Der Gegnerbonus für ein verlorenes Alleinspiel eines Mitspielers ist schon eingerechnet.'}</p>
+      <p className="detail-note">{game.passedOut ? 'Ein Spiel ohne Alleinspieler verändert kein Konto.' : 'Ein gewonnenes Alleinspiel bringt den Spielwert plus 50, ein verlorenes kostet den doppelten Spielwert plus 50. Der Gegnerbonus für ein verlorenes Alleinspiel eines Mitspielers ist schon eingerechnet.'}</p>
       {game.note && <p className="detail-note"><strong>Notiz:</strong> {game.note}</p>}
       <p className="detail-note">Eingetragen am {new Date(game.createdAt).toLocaleString('de-DE')}.</p>
       {onEdit && !canDelete && <p className="detail-note">Nur das letzte Spiel der Liste kann gelöscht werden.</p>}
@@ -2108,49 +2134,49 @@ function GameDetail({ list, game, round, canDelete, onClose, onEdit, onDelete })
  * Umtragen auf „gespielt“ kein Ausgang fest, angezeigt würde „Verloren“, und der
  * Server lehnte das Spiel ab.
  */
-function wizardGame(existingGame) {
-  if (!existingGame) return { ...initialGame, nullVariant: 'normal' }
+function wizardGame(existingGame, defaults = initialGame) {
+  if (!existingGame) return { ...defaults, nullVariant: 'normal' }
   return {
-    ...initialGame,
+    ...defaults,
     ...existingGame,
     declarer: existingGame.declarer ?? '',
     gameType: existingGame.gameType ?? '',
-    won: existingGame.won ?? initialGame.won,
+    won: existingGame.won ?? defaults.won,
     // Ältere Spiele konnten „Schneider Ang.“ ohne „Schneider“ speichern. Der
     // Wizard zeigt die neue, zwingende Kombination und speichert sie so.
     schneider: Boolean(existingGame.schneider || existingGame.schneiderAnnounced),
     schwarz: Boolean(existingGame.schwarz || existingGame.schwarzAnnounced),
     note: existingGame.note ?? '',
-    matadors: existingGame.matadors ?? initialGame.matadors,
+    matadors: existingGame.matadors ?? defaults.matadors,
     nullVariant: existingGame.hand && existingGame.offen ? 'hand-offen' : existingGame.hand ? 'hand' : existingGame.offen ? 'offen' : 'normal',
   }
 }
 
-function GameWizard({ list, existingGame, token, tournamentId, error = '', onClose, onSave }) {
-  useEscape(onClose)
-  useBackToClose(onClose)
-  useScrollLock()
-  // Ein bestehendes Spiel beginnt beim Ergebnis – außer einem eingepassten: das
-  // hat keine Spiel-Eigenschaften, hier geht es von vorne los (Alleinspieler
-  // wählen oder es eingepasst lassen).
-  const [step, setStep] = useState(existingGame && !existingGame.passedOut ? 4 : 1)
-  // In welche Richtung der nächste Schritt gleitet – vorwärts von links, zurück von rechts.
-  const [direction, setDirection] = useState('forward')
-  // Der Server liefert für ein Nullspiel `matadors: null` – im Wizard bleiben die
+/**
+ * „Schnell“ gibt nichts vor: Enter trüge sonst nach zwei Klicks ein „Mit 1,
+ * gewonnen“ ein, das niemand ausgewählt hat.
+ */
+const quickGame = { ...initialGame, matadors: { suit: null, count: null }, won: null }
+
+/**
+ * Was beide Oberflächen zum Eintragen gemeinsam haben: das Spiel, die Runde vom
+ * Server (Geber und erlaubte Alleinspieler), die Regeln und das Speichern. So
+ * schicken „Normal“ und „Schnell“ garantiert dasselbe an den Server.
+ */
+function useGameEntry({ list, existingGame, token, tournamentId, onSave, defaults = initialGame }) {
+  // Der Server liefert für ein Nullspiel `matadors: null` – hier bleiben die
   // Spitzen aber immer ein Objekt, sonst bricht Schritt 3 zusammen (Zurückgehen
   // vom Ergebnis).
-  const [game, setGame] = useState(() => wizardGame(existingGame))
-  const [custom, setCustom] = useState(false)
+  const [game, setGame] = useState(() => wizardGame(existingGame, defaults))
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const players = list.players?.map((p) => p.name) || []
-  const matadorChoices = [1, 2, 3, 4]
   const [nextRound, setNextRound] = useState(undefined)
   const [roundError, setRoundError] = useState('')
   const rules = useRules()
   const rule = gameTypeRules(rules, game.gameType)
 
-  // Wer gibt und wer Alleinspieler sein darf, entscheidet das Backend: für eine
+  // Wer gibt und wer Alleinspieler sein darf, entscheidet das Backend:
   // Für ein neues Spiel wird der nächste Spielablauf abgefragt; beim Bearbeiten
   // stehen Geber und die drei Spieler bereits am Spiel selbst.
   useEffect(() => {
@@ -2170,6 +2196,10 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
   const gameNumber = round?.position ?? (list.gameCount || list.games?.length || 0) + 1
   const update = (key, value) => setGame({ ...game, [key]: value })
 
+  const selectDeclarer = (player) => setGame({ ...game, declarer: player, passedOut: false, timedOut: false })
+  /** Kein Alleinspieler: „Eingepasst“ oder „Zeit ausgelaufen“. */
+  const selectUnplayed = (timedOut) => setGame({ ...game, passedOut: true, timedOut, declarer: '' })
+
   // Eine Nullspiel-Ansage kennt kein Schneider/Schwarz und umgekehrt: Beim Wechsel
   // zwischen Null und Farbspiel/Grand werden die Stufen zurückgesetzt – sonst nähme
   // ein Pik-Spiel das „Offen“ (und „Hand“) eines Null Ouvert mit.
@@ -2180,12 +2210,13 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
     const isNull = id === 'NULL'
     const crossed = (game.gameType === 'NULL') !== isNull
     // Ein Grand kennt höchstens 4 Spitzen: Wer von einem Farbspiel „mit 7“ kommt,
-    // nähme die 7 sonst mit – der Server lehnt sie ab.
+    // nähme die 7 sonst mit – der Server lehnt sie ab. „Schnell“ rät nicht und
+    // lässt die Zahl neu wählen.
     const maximum = gameTypeRules(rules, id)?.maxMatadors
     setGame({
       ...game,
       gameType: id,
-      matadors: maximum && game.matadors.count > maximum ? { ...game.matadors, count: maximum } : game.matadors,
+      matadors: maximum && game.matadors.count > maximum ? { ...game.matadors, count: defaults.matadors.count && maximum } : game.matadors,
       nullVariant: 'normal',
       hand: crossed ? false : game.hand,
       offen: crossed ? false : game.offen,
@@ -2199,6 +2230,41 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
   // Spitzen: eine ganze Zahl von 1 bis zum Höchstwert der Spielart – das freie
   // Feld hinter „Mehr …“ nimmt sonst auch 0 oder 99 an.
   const matadorsValid = Number.isInteger(game.matadors.count) && game.matadors.count >= 1 && game.matadors.count <= (rule?.maxMatadors ?? 11)
+
+  // Während gespeichert wird, ist der Knopf gesperrt. Das Ref greift schon vor dem
+  // nächsten Rendern – ein Doppeltipp trüge das Spiel sonst zweimal ein.
+  async function save() {
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try { await onSave(gamePayload(game)) } finally { savingRef.current = false; setSaving(false) }
+  }
+
+  return { game, setGame, update, players, round, roundError, dealer, firstCard, playing, sittingOut, gameNumber, rules, rule, matadorsValid, saving, save, selectDeclarer, selectUnplayed, selectGameType }
+}
+
+/** Das Spiel, wie der Server es erwartet – ohne alles, was er selbst bestimmt. */
+function gamePayload(game) {
+  if (game.passedOut) return { passedOut: true, timedOut: game.timedOut, note: game.note }
+  const { id, position, dealer, firstCardPlayer, players, sittingOutPlayers, gameValue, positiveGameValue, negativeGameValue, nullVariant, createdAt, updatedAt, timedOut, matadors, ...payload } = game
+  // Ein Nullspiel hat keine Spitzen, der Server lehnt sie dort ab.
+  return game.gameType === 'NULL' ? payload : { ...payload, matadors }
+}
+
+function GameWizard({ list, existingGame, token, tournamentId, error = '', onClose, onSave }) {
+  useEscape(onClose)
+  useBackToClose(onClose)
+  useScrollLock()
+  // Ein bestehendes Spiel beginnt beim Ergebnis – außer einem ohne Alleinspieler:
+  // das hat keine Spiel-Eigenschaften, hier geht es von vorne los (Alleinspieler
+  // wählen oder es so lassen).
+  const [step, setStep] = useState(existingGame && !existingGame.passedOut ? 4 : 1)
+  // In welche Richtung der nächste Schritt gleitet – vorwärts von links, zurück von rechts.
+  const [direction, setDirection] = useState('forward')
+  const [custom, setCustom] = useState(false)
+  const matadorChoices = [1, 2, 3, 4]
+  const { game, setGame, update, players, round, roundError, dealer, firstCard, playing, sittingOut, gameNumber, rules, rule, matadorsValid, saving, save, selectDeclarer, selectUnplayed, selectGameType } = useGameEntry({ list, existingGame, token, tournamentId, onSave })
+
   const canNext = step === 1 ? game.passedOut || playing.includes(game.declarer) : step === 2 ? game.gameType : step === 3 ? matadorsValid : game.gameType === 'NULL' || matadorsValid
   // Ein Nullspiel kennt keine Spitzen: Schritt 3 wird in beide Richtungen
   // übersprungen – vorwärts (siehe `next`) und zurück von Schritt 4.
@@ -2209,27 +2275,14 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
     setStep(target)
   }
 
-  // Während gespeichert wird, ist der Knopf gesperrt. Das Ref greift schon vor dem
-  // nächsten Rendern – ein Doppeltipp trüge das Spiel sonst zweimal ein.
-  async function save(payload) {
-    if (savingRef.current) return
-    savingRef.current = true
-    setSaving(true)
-    try { await onSave(payload) } finally { savingRef.current = false; setSaving(false) }
-  }
-
   function next() {
-    if (step === 1 && game.passedOut) return save({ passedOut: true, note: game.note })
+    if (step === 1 && game.passedOut) return save()
     if (step === 2 && game.gameType === 'NULL') return go(4)
     if (step < 4) return go(step + 1)
-    if (game.passedOut) return save({ passedOut: true, note: game.note })
-
-    const { id, position, dealer, firstCardPlayer, players: gamePlayers, sittingOutPlayers, gameValue, positiveGameValue, negativeGameValue, nullVariant, createdAt, updatedAt, matadors, ...payload } = game
-    // Ein Nullspiel hat keine Spitzen, der Server lehnt sie dort ab.
-    return save(game.gameType === 'NULL' ? payload : { ...payload, matadors })
+    return save()
   }
 
-  const crumbs = [game.passedOut ? 'Eingepasst' : game.declarer, game.gameType ? gameTypeLabel(game.gameType) : null, game.gameType !== 'NULL' && game.matadors ? `${game.matadors.suit === 'WITH' ? 'Mit' : 'Ohne'} ${game.matadors.count}` : null].filter(Boolean)
+  const crumbs = [game.passedOut ? unplayedLabel(game) : game.declarer, game.gameType ? gameTypeLabel(game.gameType) : null, game.gameType !== 'NULL' && game.matadors ? `${game.matadors.suit === 'WITH' ? 'Mit' : 'Ohne'} ${game.matadors.count}` : null].filter(Boolean)
 
   return <div className="modal-backdrop wizard-backdrop" onClick={onClose}>
     <div className="wizard" role="dialog" aria-modal="true" aria-label="Spiel eintragen" onClick={(event) => event.stopPropagation()}>
@@ -2258,9 +2311,10 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
           {round && <p className="wizard-hint">Geber dieses Spiels: <strong>{dealer}</strong> · es spielen <strong>{playing.join(', ')}</strong>{sittingOut.length > 0 && <> · {sittingOut.join(' und ')} {sittingOut.length > 1 ? 'setzen' : 'setzt'} aus</>}</p>}
           {round && <div className="choice-grid players-choice">{players.map((player) => {
             const sitsOut = !playing.includes(player)
-            return <button key={player} className={`choice-card player-card ${game.declarer === player ? 'selected' : ''} ${sitsOut ? 'sitting-out' : ''}`} disabled={sitsOut} title={sitsOut ? `${player} setzt dieses Spiel aus – Geber ist ${dealer}` : 'Als Alleinspieler wählen'} onClick={() => setGame({ ...game, declarer: player, passedOut: false })}><span className="avatar">{player[0]}</span><span>{player}</span>{game.declarer === player && <Check size={17} />}{sitsOut && <small className="sits-out-flag">setzt aus</small>}</button>
+            return <button key={player} className={`choice-card player-card ${game.declarer === player ? 'selected' : ''} ${sitsOut ? 'sitting-out' : ''}`} disabled={sitsOut} title={sitsOut ? `${player} setzt dieses Spiel aus – Geber ist ${dealer}` : 'Als Alleinspieler wählen'} onClick={() => selectDeclarer(player)}><span className="avatar">{player[0]}</span><span>{player}</span>{game.declarer === player && <Check size={17} />}{sitsOut && <small className="sits-out-flag">setzt aus</small>}</button>
           })}</div>}
-          <button className={`passed-button ${game.passedOut ? 'selected' : ''}`} onClick={() => setGame({ ...game, passedOut: true, declarer: '' })}><RotateCcw size={17} /><span><strong>Eingepasst</strong><small>Kein Alleinspieler in diesem Spiel</small></span>{game.passedOut && <Check size={17} />}</button>
+          <button className={`passed-button ${game.passedOut && !game.timedOut ? 'selected' : ''}`} onClick={() => selectUnplayed(false)}><RotateCcw size={17} /><span><strong>Eingepasst</strong><small>Kein Alleinspieler in diesem Spiel</small></span>{game.passedOut && !game.timedOut && <Check size={17} />}</button>
+          <button className={`passed-button ${game.timedOut ? 'selected' : ''}`} onClick={() => selectUnplayed(true)}><Clock size={17} /><span><strong>Zeit ausgelaufen</strong><small>Zählt wie eingepasst, heißt nur anders</small></span>{game.timedOut && <Check size={17} />}</button>
         </div>}
 
         {step === 2 && <div className="wizard-section">
@@ -2310,6 +2364,119 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
       <div className="wizard-footer">
         <button className="secondary-button" disabled={saving} onClick={() => step > 1 ? go(previousStep) : onClose()}><ArrowLeft size={16} /> {step > 1 ? 'Zurück' : 'Abbrechen'}</button>
         <button className="primary-button" disabled={!canNext || saving} onClick={next}>{saving ? 'Wird gespeichert …' : step === 4 || game.passedOut ? (existingGame ? 'Spiel aktualisieren' : 'Spiel eintragen') : 'Weiter'} <ArrowRight size={16} /></button>
+      </div>
+    </div>
+  </div>
+}
+
+/** Eine Auswahl der schnellen Oberfläche – klein genug, dass alles auf eine Seite passt. */
+function QuickChoice({ selected, className = '', children, ...props }) {
+  return <button type="button" className={`quick-choice ${selected ? 'selected' : ''} ${className}`} aria-pressed={Boolean(selected)} {...props}>{children}</button>
+}
+
+const QUICK_NULL_VARIANTS = [['normal', 'Einfach', 'plain', false, false], ['hand', 'Hand', 'hand', true, false], ['offen', 'Offen', 'offen', false, true], ['hand-offen', 'Hand Offen', 'handOffen', true, true]]
+
+/**
+ * „Schnell“: dasselbe Spiel wie im Assistenten, aber alles auf einer Seite – und
+ * Enter trägt es ein. Es rechnet und prüft nichts anders (`useGameEntry`).
+ */
+function QuickGameEntry({ list, existingGame, token, tournamentId, error = '', onClose, onSave }) {
+  useEscape(onClose)
+  useBackToClose(onClose)
+  useScrollLock()
+  const { game, setGame, update, round, roundError, dealer, firstCard, playing, sittingOut, gameNumber, rules, rule, matadorsValid, saving, save, selectDeclarer, selectUnplayed, selectGameType } = useGameEntry({ list, existingGame, token, tournamentId, onSave, defaults: quickGame })
+  const dialog = useRef(null)
+  const isNull = game.gameType === 'NULL'
+  // Ohne Spielart steht die volle Reihe da, ohne geladene Regeln nur das, was immer gilt.
+  const maxMatadors = rule?.maxMatadors ?? (game.gameType ? 4 : 11)
+  const missing = game.passedOut ? [] : [
+    !playing.includes(game.declarer) && 'Alleinspieler',
+    !game.gameType && 'Spielart',
+    !isNull && !game.matadors.suit && 'Mit/Ohne',
+    !isNull && !matadorsValid && 'Spitzen',
+    game.won === null && 'Ergebnis',
+  ].filter(Boolean)
+  const submit = () => { if (!missing.length) save() }
+
+  // Enter gilt im ganzen Fenster: Nach einem Klick liegt der Fokus auf der
+  // angeklickten Auswahl, Enter würde sonst nur sie noch einmal drücken. Eine
+  // gehaltene Taste zählt nicht – sie stammt noch vom Öffnen des Fensters.
+  const onEnter = useRef(submit)
+  onEnter.current = submit
+  useEffect(() => {
+    dialog.current?.focus()
+    function handler(event) {
+      if (event.key !== 'Enter' || event.isComposing || event.target.closest?.('[data-own-enter]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) onEnter.current()
+    }
+    document.addEventListener('keydown', handler, true)
+    return () => document.removeEventListener('keydown', handler, true)
+  }, [])
+
+  const level = (key, label) => <QuickChoice key={key} selected={game[key]} disabled={!game.gameType} onClick={() => setGame({ ...game, ...withAnnouncedLevels(game, key, !game[key]) })}>{label}</QuickChoice>
+  const playedLevel = (key, label, forced) => <QuickChoice key={key} selected={game[key]} disabled={!game.gameType || forced} title={forced ? 'Durch die Ansage vorgegeben' : undefined} onClick={() => setGame({ ...game, ...withLevelChain(PLAYED_CHAIN, game, key, !game[key]) })}>{label}</QuickChoice>
+  const title = existingGame ? 'Spiel bearbeiten' : 'Spiel eintragen'
+
+  return <div className="modal-backdrop wizard-backdrop" onClick={onClose}>
+    <div ref={dialog} tabIndex={-1} className="wizard quick" role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
+      <div className="wizard-top">
+        <div className="wizard-top-info"><span className="eyebrow">Spiel {gameNumber}</span><h2>{title}</h2></div>
+        {round && <p className="quick-round">Geber <strong>{dealer}</strong>{firstCard && <> · <strong>{firstCard}</strong> legt die erste Karte</>}</p>}
+        <button type="button" data-own-enter className="modal-close" aria-label="Schließen" onClick={onClose}><X size={18} /></button>
+      </div>
+
+      <div className="wizard-content">
+        {roundError && <div className="error-message">{roundError}</div>}
+        <section className="quick-section">
+          <h3>Alleinspieler{sittingOut.length > 0 && <span> · {sittingOut.join(' und ')} {sittingOut.length > 1 ? 'setzen' : 'setzt'} aus</span>}</h3>
+          {!round && !roundError && <p className="wizard-hint">Die Spieldaten werden beim Server abgefragt …</p>}
+          {round && <div className="quick-row quick-players">{playing.map((player) => <QuickChoice key={player} selected={game.declarer === player} onClick={() => selectDeclarer(player)}><span className="quick-name">{player}</span></QuickChoice>)}</div>}
+          <div className="quick-row quick-unplayed">
+            <QuickChoice selected={game.passedOut && !game.timedOut} onClick={() => selectUnplayed(false)}><RotateCcw size={15} /> Eingepasst</QuickChoice>
+            <QuickChoice selected={game.timedOut} onClick={() => selectUnplayed(true)}><Clock size={15} /> Zeit ausgelaufen</QuickChoice>
+          </div>
+        </section>
+
+        {!game.passedOut && <>
+          <section className="quick-section">
+            <h3>Spielart</h3>
+            <div className="quick-row quick-types">{gameTypes.map((type) => <QuickChoice key={type.id} selected={game.gameType === type.id} onClick={() => selectGameType(type.id)}><span className={`quick-suit suit-${type.id.toLowerCase()}`}>{type.symbol}</span>{type.label}</QuickChoice>)}</div>
+          </section>
+
+          <section className="quick-section">
+            <h3>{isNull ? 'Null-Variante' : 'Ansagen'}</h3>
+            {isNull
+              ? <div className="quick-row quick-levels">{QUICK_NULL_VARIANTS.map(([id, label, key, hand, offen]) => <QuickChoice key={id} selected={game.nullVariant === id} onClick={() => setGame({ ...game, nullVariant: id, hand, offen })}>{label} <small>{rules?.nullValues?.[key] ?? '…'}</small></QuickChoice>)}</div>
+              : <div className="quick-row quick-levels">{level('hand', 'Hand')}{level('schneiderAnnounced', 'Schneider angesagt')}{level('schwarzAnnounced', 'Schwarz angesagt')}{level('offen', 'Offen')}</div>}
+          </section>
+
+          {!isNull && <section className="quick-section">
+            <h3>Spitzen</h3>
+            <div className="quick-matadors">
+              <div className="quick-row quick-suit-side">{[['WITH', 'Mit'], ['WITHOUT', 'Ohne']].map(([suit, label]) => <QuickChoice key={suit} selected={game.matadors.suit === suit} onClick={() => update('matadors', { ...game.matadors, suit })}>{label}</QuickChoice>)}</div>
+              <div className="quick-row quick-numbers">{Array.from({ length: maxMatadors }, (_, index) => index + 1).map((count) => <QuickChoice key={count} selected={game.matadors.count === count} onClick={() => update('matadors', { ...game.matadors, count })}>{count}</QuickChoice>)}</div>
+            </div>
+          </section>}
+
+          <section className="quick-section">
+            <h3>Ergebnis</h3>
+            <div className="quick-row quick-result">
+              <QuickChoice selected={game.won === true} className="won" onClick={() => update('won', true)}>Gewonnen</QuickChoice>
+              <QuickChoice selected={game.won === false} className="lost" onClick={() => update('won', false)}>Verloren</QuickChoice>
+              {!isNull && playedLevel('schneider', 'Schneider gespielt', game.schneiderAnnounced)}
+              {!isNull && playedLevel('schwarz', 'Schwarz gespielt', game.schwarzAnnounced)}
+            </div>
+          </section>
+        </>}
+      </div>
+
+      {error && <div className="error-message quick-error" role="alert">{error}</div>}
+      <p className="quick-status" aria-live="polite">{missing.length ? `Fehlt: ${missing.join(', ')}` : <>Alles ausgefüllt<span className="quick-key"> – Enter speichert</span></>}</p>
+      <div className="wizard-footer">
+        <button type="button" data-own-enter className="secondary-button" disabled={saving} onClick={onClose}>Abbrechen</button>
+        <button type="button" className="primary-button" disabled={missing.length > 0 || saving} onClick={submit}>{saving ? 'Wird gespeichert …' : existingGame ? 'Spiel aktualisieren' : 'Spiel eintragen'} <Check size={16} /></button>
       </div>
     </div>
   </div>

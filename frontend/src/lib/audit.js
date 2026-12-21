@@ -1,4 +1,4 @@
-import { gameTypeLabel, shortDate } from './skat.js'
+import { gameTypeLabel, shortDate, unplayedLabel } from './skat.js'
 
 /**
  * Wording of the change log ("Protokoll").
@@ -50,7 +50,9 @@ function gameText(details) {
   if (details?.position !== undefined) parts.push(`Spiel ${details.position}`)
   if (details?.declarer) parts.push(details.declarer)
   if (details?.gameType) parts.push(gameTypeLabel(details.gameType))
-  if (typeof details?.gameValue === 'number') {
+  // Ohne Alleinspieler gibt es keinen Spielwert, nur den Grund.
+  if (details?.declarer === null) parts.push(unplayedLabel(details))
+  else if (typeof details?.gameValue === 'number') {
     const outcome = details.won === true ? 'gewonnen' : details.won === false ? 'verloren' : null
     parts.push([details.gameValue, outcome].filter(Boolean).join(' '))
   }

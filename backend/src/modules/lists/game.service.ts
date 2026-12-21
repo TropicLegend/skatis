@@ -56,13 +56,14 @@ function lastDealer(list: ListWithGames): string | null {
 /** The place of a game – what a log entry about it has to repeat. */
 function gameDetails(
   list: ListWithGames,
-  game: Pick<Game, 'id' | 'position' | 'declarer' | 'gameType' | 'gameValue' | 'won'>,
+  game: Pick<Game, 'id' | 'position' | 'declarer' | 'timedOut' | 'gameType' | 'gameValue' | 'won'>,
 ): AuditDetailObject {
   return {
     listId: list.id,
     gameId: game.id,
     position: game.position,
     declarer: game.declarer,
+    timedOut: game.timedOut,
     gameType: game.gameType,
     gameValue: game.gameValue,
     won: game.won,

@@ -60,6 +60,19 @@ describe('playerGameStats', () => {
     expect(stats.roles).toMatchObject({ played: 2, passedOut: 1, passedOutShare: 50 });
   });
 
+  it('reports Zeit ausgelaufen apart from Eingepasst', () => {
+    const stats = playerGameStats('Anna', [
+      game('Anna', true, 'GRAND'),
+      game('Bert', true, 'HERZ'),
+      PASSED_OUT,
+      { ...PASSED_OUT, timedOut: true },
+    ]);
+
+    expect(stats.roles).toMatchObject({ played: 4, declarer: 1, defender: 1 });
+    expect(stats.roles).toMatchObject({ passedOut: 1, passedOutShare: 25 });
+    expect(stats.roles).toMatchObject({ timedOut: 1, timedOutShare: 25 });
+  });
+
   it('counts the own Alleinspiele and their Erfolgsquote', () => {
     const stats = playerGameStats('Anna', [
       game('Anna', true, 'GRAND'),
@@ -142,9 +155,11 @@ describe('playerGameStats', () => {
       declarer: 0,
       defender: 0,
       passedOut: 0,
+      timedOut: 0,
       declarerShare: null,
       defenderShare: null,
       passedOutShare: null,
+      timedOutShare: null,
     });
     expect(stats.declarer).toEqual({ played: 0, won: 0, lost: 0, winShare: null });
     expect(stats.hand).toEqual({ played: 0, won: 0, share: null, winShare: null });

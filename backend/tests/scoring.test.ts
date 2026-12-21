@@ -1,6 +1,6 @@
 import type { Game } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { toGameDto } from '../src/modules/lists/game.mapper.js';
+import { toGameDto, toGameProperties, toGameUpdateData } from '../src/modules/lists/game.mapper.js';
 import {
   accountProgression,
   LOSS_PENALTY,
@@ -24,6 +24,7 @@ function game(
 }
 
 const PASSED_OUT = game(null, null, 0);
+const TIMED_OUT: ScorableGame = { ...PASSED_OUT, timedOut: true };
 
 function byName(results: ReturnType<typeof scoreList>, name: string) {
   const player = results.players.find((entry) => entry.name === name);
@@ -230,6 +231,22 @@ describe('scoreList', () => {
     });
   });
 
+  it('counts Zeit ausgelaufen apart from Eingepasst and scores both the same', () => {
+    const played = [game('Bert', true, 120), game('Clara', false, 23)];
+    const timedOut = scoreList(LINEUP, [...played, PASSED_OUT, TIMED_OUT, TIMED_OUT], '2026-09-16');
+    const passedOut = scoreList(
+      LINEUP,
+      [...played, PASSED_OUT, PASSED_OUT, PASSED_OUT],
+      '2026-09-16',
+    );
+
+    expect(timedOut).toMatchObject({ gameCount: 5, playedCount: 2 });
+    expect(timedOut).toMatchObject({ passedOutCount: 1, timedOutCount: 2 });
+    expect(passedOut).toMatchObject({ passedOutCount: 3, timedOutCount: 0 });
+    expect(timedOut.players).toEqual(passedOut.players);
+    expect(timedOut.totalGameValue).toBe(passedOut.totalGameValue);
+  });
+
   it('counts the games a player took part in, not the games they declared', () => {
     const results = scoreList(
       LINEUP,
@@ -340,6 +357,41 @@ describe('toGameDto result columns', () => {
       positiveGameValue: 0,
       negativeGameValue: 0,
     });
+  });
+
+  it('tells Zeit ausgelaufen from Eingepasst', () => {
+    const nobody = { declarer: null, won: null, gameValue: 0, gameType: null, matadors: null };
+    expect(dto({ ...nobody, timedOut: true })).toMatchObject({ passedOut: true, timedOut: true });
+    expect(dto({ ...nobody, timedOut: false })).toMatchObject({ passedOut: true, timedOut: false });
+    expect(dto({ timedOut: false })).toMatchObject({ passedOut: false, timedOut: false });
+  });
+
+  it('stores the reason of a game nobody played and drops it once somebody plays', () => {
+    const round = { position: 1, dealer: 'Anna', players: LINEUP };
+    const stored = (input: Parameters<typeof toGameProperties>[0]) =>
+      toGameUpdateData(toGameProperties(input, round));
+
+    expect(stored({ passedOut: true, timedOut: true })).toMatchObject({
+      declarer: null,
+      timedOut: true,
+      gameValue: 0,
+      won: null,
+    });
+    expect(stored({ passedOut: true })).toMatchObject({ declarer: null, timedOut: false });
+    expect(
+      stored({
+        passedOut: false,
+        declarer: 'Bert',
+        gameType: 'NULL',
+        hand: false,
+        schneiderAnnounced: false,
+        schwarzAnnounced: false,
+        offen: false,
+        schneider: false,
+        schwarz: false,
+        won: true,
+      }),
+    ).toMatchObject({ declarer: 'Bert', timedOut: false, gameValue: 23 });
   });
 
   it('has nobody sitting out when the lineup is the round', () => {

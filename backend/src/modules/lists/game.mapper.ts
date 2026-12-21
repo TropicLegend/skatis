@@ -17,7 +17,10 @@ export interface GameDto {
   dealer: string;
   /** First player after the Geber who takes part in the round – they lay the first card. */
   firstCardPlayer: string;
+  /** Nobody played – "Eingepasst" or, with `timedOut`, "Zeit ausgelaufen". */
   passedOut: boolean;
+  /** `true` when nobody played because the time was up; never without `passedOut`. */
+  timedOut: boolean;
   declarer: string | null;
   gameType: GameType | null;
   hand: boolean;
@@ -55,6 +58,7 @@ export function toGameDto(game: Game, lineup: readonly string[]): GameDto {
     dealer: game.dealer,
     firstCardPlayer: firstCardPlayer(lineup, game.dealer),
     passedOut: game.declarer === null,
+    timedOut: game.declarer === null && game.timedOut,
     declarer: game.declarer,
     gameType: game.gameType,
     hand: game.hand,
@@ -83,6 +87,7 @@ export interface GameProperties {
   dealer: string;
   players: string[];
   declarer: string | null;
+  timedOut: boolean;
   gameType: GameType | null;
   hand: boolean;
   schneiderAnnounced: boolean;
@@ -112,10 +117,11 @@ export function toGameProperties(
   };
 
   if (input.passedOut) {
-    // A passed out game has no other properties at all.
+    // A game nobody played has no other properties at all.
     return {
       ...base,
       declarer: null,
+      timedOut: input.timedOut ?? false,
       gameType: null,
       hand: false,
       schneiderAnnounced: false,
@@ -134,6 +140,7 @@ export function toGameProperties(
   return {
     ...base,
     declarer: input.declarer,
+    timedOut: false,
     gameType: input.gameType,
     hand: input.hand,
     schneiderAnnounced: input.schneiderAnnounced,
@@ -167,6 +174,7 @@ export function toGameUpdateData(properties: GameProperties): Prisma.GameUpdateI
   return {
     players: [...properties.players],
     declarer: properties.declarer,
+    timedOut: properties.timedOut,
     gameType: properties.gameType,
     hand: properties.hand,
     schneiderAnnounced: properties.schneiderAnnounced,

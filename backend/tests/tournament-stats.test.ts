@@ -47,6 +47,31 @@ describe('tournamentGameStats', () => {
     expect(stats.matchdaysCounted).toBe(1);
   });
 
+  it('counts Zeit ausgelaufen apart from Eingepasst, still summing up to 100', () => {
+    const stats = tournamentGameStats(
+      't1',
+      [
+        game('Anna', true, 'HERZ'),
+        game('Bert', false, 'GRAND'),
+        PASSED_OUT,
+        { ...PASSED_OUT, timedOut: true },
+        { ...PASSED_OUT, timedOut: true },
+        { ...PASSED_OUT, timedOut: true },
+      ],
+      { listsCounted: 1, matchdaysCounted: 1 },
+    );
+
+    expect(stats).toMatchObject({ totalGames: 6, playedGames: 2 });
+    expect(stats).toMatchObject({ passedOutGames: 1, timedOutGames: 3 });
+    expect(stats.outcomes).toMatchObject({ won: 1, lost: 1, passedOut: 1, timedOut: 3 });
+    const { wonShare, lostShare, passedOutShare, timedOutShare } = stats.outcomes;
+    const sum = [wonShare, lostShare, passedOutShare, timedOutShare].reduce<number>(
+      (total, share) => total + (share ?? 0),
+      0,
+    );
+    expect(sum).toBeCloseTo(100, 6);
+  });
+
   it('puts the rounding difference into the largest outcome share', () => {
     const stats = tournamentGameStats(
       't1',

@@ -254,6 +254,7 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
           select: {
             players: true,
             declarer: true,
+            timedOut: true,
             won: true,
             gameValue: true,
             gameType: true,

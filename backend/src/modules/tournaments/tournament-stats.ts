@@ -32,10 +32,12 @@ export interface TournamentOutcomeStatsDto {
   won: number;
   lost: number;
   passedOut: number;
+  timedOut: number;
   /** Shares of all games, in tenths of a percent – they add up to 100. */
   wonShare: number | null;
   lostShare: number | null;
   passedOutShare: number | null;
+  timedOutShare: number | null;
 }
 
 export interface TournamentGameTypeStatsDto {
@@ -80,11 +82,14 @@ export interface TournamentStatisticsDto {
   tournamentId: string;
   listsCounted: number;
   matchdaysCounted: number;
-  /** Every entered round, including passed-out games. */
+  /** Every entered round, including the ones nobody played. */
   totalGames: number;
   /** Alleinspiele that were played (won or lost). */
   playedGames: number;
+  /** Rounds that were passed out ("Eingepasst"), without the timed out ones. */
   passedOutGames: number;
+  /** Rounds that ended because the time was up ("Zeit ausgelaufen"). */
+  timedOutGames: number;
   outcomes: TournamentOutcomeStatsDto;
   gameTypes: TournamentGameTypeStatsDto[];
   gameTypeGroups: TournamentGameTypeGroupStatsDto[];
@@ -131,8 +136,14 @@ export function tournamentGameStats(
   );
   const wonGames = played.filter((game) => game.won);
   const lostGames = played.filter((game) => !game.won);
-  const passedOutGames = games.filter((game) => game.declarer === null);
-  const shares = sharesOfHundred([wonGames.length, lostGames.length, passedOutGames.length]);
+  const timedOutGames = games.filter((game) => game.declarer === null && game.timedOut);
+  const passedOutGames = games.filter((game) => game.declarer === null && !game.timedOut);
+  const shares = sharesOfHundred([
+    wonGames.length,
+    lostGames.length,
+    passedOutGames.length,
+    timedOutGames.length,
+  ]);
 
   const gameTypes = GAME_TYPE_ORDER.map((gameType): TournamentGameTypeStatsDto => {
     const ofType = played.filter((game) => game.gameType === gameType);
@@ -185,13 +196,16 @@ export function tournamentGameStats(
     totalGames: games.length,
     playedGames: played.length,
     passedOutGames: passedOutGames.length,
+    timedOutGames: timedOutGames.length,
     outcomes: {
       won: wonGames.length,
       lost: lostGames.length,
       passedOut: passedOutGames.length,
+      timedOut: timedOutGames.length,
       wonShare: shares[0] ?? null,
       lostShare: shares[1] ?? null,
       passedOutShare: shares[2] ?? null,
+      timedOutShare: shares[3] ?? null,
     },
     gameTypes,
     gameTypeGroups,

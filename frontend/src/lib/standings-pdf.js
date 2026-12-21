@@ -240,6 +240,7 @@ const OUTCOME_COLORS = {
   won: '#4d7957',
   lost: '#bf5142',
   passedOut: '#b8b1a2',
+  timedOut: '#8a7f9c',
 }
 
 const GROUP_COLORS = {
@@ -391,6 +392,8 @@ function drawDonutPanel(doc, { x, y, width, height, title, note, slices, centerV
   })
 
   const total = slices.reduce((sum, slice) => sum + slice.value, 0)
+  // Vier Einträge rücken etwas zusammen, damit sie im Kasten bleiben.
+  const legendStep = slices.length > 3 ? 9.3 : 10.5
   let legendY = y + 17
   for (const slice of slices) {
     const share = total === 0 ? '–' : percentLabel((slice.value / total) * 100)
@@ -408,7 +411,7 @@ function drawDonutPanel(doc, { x, y, width, height, title, note, slices, centerV
     doc.setFontSize(7.5)
     doc.setTextColor(COLORS.ink)
     doc.text(share, x + width - 4, legendY, { align: 'right' })
-    legendY += 10.5
+    legendY += legendStep
   }
 }
 
@@ -423,7 +426,7 @@ function drawStatisticsOverview(doc, { tournamentName, statistics }) {
     {
       label: 'Spiele insgesamt',
       value: statistics.totalGames,
-      note: `${statistics.passedOutGames} eingepasst`,
+      note: `${statistics.passedOutGames} eingepasst, ${statistics.timedOutGames ?? 0} Zeit ausgelaufen`,
       color: '#527b78',
     },
     {
@@ -468,11 +471,12 @@ function drawStatisticsOverview(doc, { tournamentName, statistics }) {
     width: panelWidth,
     height: panelHeight,
     title: 'Ergebnisverteilung',
-    note: 'Gewonnen, verloren und eingepasst',
+    note: 'Gewonnen, verloren, eingepasst und Zeit ausgelaufen',
     slices: [
       { label: 'Gewonnen', value: statistics.outcomes.won, color: OUTCOME_COLORS.won },
       { label: 'Verloren', value: statistics.outcomes.lost, color: OUTCOME_COLORS.lost },
       { label: 'Eingepasst', value: statistics.outcomes.passedOut, color: OUTCOME_COLORS.passedOut },
+      { label: 'Zeit ausgelaufen', value: statistics.outcomes.timedOut ?? 0, color: OUTCOME_COLORS.timedOut },
     ],
     centerValue: statistics.totalGames,
     centerLabel: 'Spiele',

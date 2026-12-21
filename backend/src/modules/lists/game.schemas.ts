@@ -107,11 +107,13 @@ export const playedGameSchema = z
   });
 
 /**
- * A game that was passed out ("eingepasst"). Step 1 is the end of the flow, so
- * no other property may be sent.
+ * A game nobody played. Step 1 is the end of the flow, so no other property may
+ * be sent – except why nobody played: `timedOut: true` is "Zeit ausgelaufen",
+ * without it the game is "Eingepasst". Both are scored the same.
  */
 export const passedOutGameSchema = z.object({
   passedOut: z.literal(true),
+  timedOut: z.boolean().optional(),
   note: noteSchema,
 });
 

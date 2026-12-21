@@ -115,9 +115,17 @@ export function matadorsLabel(game) {
   return `${game.matadors.suit === 'WITH' ? 'Mit' : 'Ohne'} ${game.matadors.count}`
 }
 
+/**
+ * Ein Spiel ohne Alleinspieler heißt „Eingepasst“ oder „Zeit ausgelaufen“. Beide
+ * wirken gleich (`passedOut`), nur Name und Zähler sind getrennt (`timedOut`).
+ */
+export function unplayedLabel(game) {
+  return game?.timedOut ? 'Zeit ausgelaufen' : 'Eingepasst'
+}
+
 /** Headline of a game: how it ended. */
 export function outcomeLabel(game) {
-  if (!game || game.passedOut) return 'Eingepasst'
+  if (!game || game.passedOut) return unplayedLabel(game)
   return game.won ? 'Gewonnen' : 'Verloren'
 }
 

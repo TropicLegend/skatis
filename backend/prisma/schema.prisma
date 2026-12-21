@@ -175,8 +175,11 @@ model Game {
   players  String[]
   /// Geber of the round – follows the seating order of the lineup.
   dealer   String
-  /// Alleinspieler; `null` means the game was passed out ("eingepasst").
+  /// Alleinspieler; `null` means nobody played – see `timedOut`.
   declarer String?
+  /// Why nobody played: `true` means "Zeit ausgelaufen", `false` "Eingepasst".
+  /// Only a label – both score nothing. Always `false` when there is a declarer.
+  timedOut Boolean   @default(false)
   gameType GameType?
 
   /// Gewinnstufen (step 2): announced Hand / Schneider / Schwarz / Offen.

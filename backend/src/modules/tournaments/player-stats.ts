@@ -8,8 +8,8 @@ import { BASE_VALUES } from '../lists/game-rules.js';
  * Everything is derived from the games themselves, so the page cannot show
  * numbers the standing does not have. A game the player was at the table in is
  * exactly one of three things: his own Alleinspiel, a Gegenspiel (somebody else
- * played) or a round that was passed out – the three roles add up to
- * `gamesPlayed` of his ranking row.
+ * played) or a round nobody played. The latter is reported as Eingepasst and Zeit
+ * ausgelaufen, so the four counts add up to `gamesPlayed` of his ranking row.
  *
  * "Gewonnen" as a Gegenspieler means the Alleinspieler lost: that is the game the
  * opponent bonus is paid for. It is counted here for the rounds the player was at
@@ -27,8 +27,10 @@ const GAME_TYPE_ORDER: GameType[] = [
 export interface StatGame {
   /** The three players of the round. */
   players: readonly string[];
-  /** `null` when the game was passed out. */
+  /** `null` when nobody played. */
   declarer: string | null;
+  /** Nobody played because the time was up – otherwise it was Eingepasst. */
+  timedOut?: boolean;
   /** `null` when the game was passed out. */
   won: boolean | null;
   gameType: GameType | null;
@@ -51,12 +53,16 @@ export interface PlayerRoleStatsDto {
   defender: number;
   /** Of those: the rounds that were passed out ("Eingepasst"). */
   passedOut: number;
+  /** Of those: the rounds that ended because the time was up ("Zeit ausgelaufen"). */
+  timedOut: number;
   /** `declarer / played` in percent; `null` without a game. */
   declarerShare: number | null;
   /** `defender / played` in percent; `null` without a game. */
   defenderShare: number | null;
   /** `passedOut / played` in percent; `null` without a game. */
   passedOutShare: number | null;
+  /** `timedOut / played` in percent; `null` without a game. */
+  timedOutShare: number | null;
 }
 
 export interface PlayerDeclarerStatsDto {
@@ -148,8 +154,9 @@ export function playerGameStats(name: string, games: readonly StatGame[]): Playe
   const handGames = declared.filter((game) => game.hand);
   const handWon = handGames.filter((game) => game.won === true).length;
   const defenderWon = defended.filter((game) => game.won === false).length;
-  // A round the player was at the table in is exactly one of the three roles.
-  const passedOut = own.length - declared.length - defended.length;
+  // A round the player was at the table in is exactly one of these.
+  const timedOut = own.filter((game) => game.declarer === null && game.timedOut).length;
+  const passedOut = own.length - declared.length - defended.length - timedOut;
 
   const gameTypes = GAME_TYPE_ORDER.map((gameType): PlayerGameTypeStatsDto => {
     const played = declared.filter((game) => game.gameType === gameType);
@@ -185,9 +192,11 @@ export function playerGameStats(name: string, games: readonly StatGame[]): Playe
       declarer: declared.length,
       defender: defended.length,
       passedOut,
+      timedOut,
       declarerShare: percent(declared.length, own.length),
       defenderShare: percent(defended.length, own.length),
       passedOutShare: percent(passedOut, own.length),
+      timedOutShare: percent(timedOut, own.length),
     },
     declarer: {
       played: declared.length,

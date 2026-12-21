@@ -12,7 +12,8 @@ export type OpponentBonusVariant = 'OFFICIAL' | 'MATHEMATICAL';
  *
  * * a won Alleinspiel credits the Spielwert
  * * a lost Alleinspiel debits **twice** the Spielwert
- * * the Eingepasst column ("durchgestrichene Zeile") changes nothing
+ * * a game nobody played – Eingepasst ("durchgestrichene Zeile") or Zeit
+ *   ausgelaufen – changes nothing
  *
  * The final result ("Gesamtergebnis") adds two more parts:
  *
@@ -47,8 +48,10 @@ export const LOSS_PENALTY = 50;
 export interface ScorableGame {
   /** The three players of the round – they took part, played or Eingepasst. */
   players: readonly string[];
-  /** `null` when the game was passed out. */
+  /** `null` when nobody played. */
   declarer: string | null;
+  /** Nobody played because the time was up – otherwise it was Eingepasst. */
+  timedOut?: boolean;
   /** `null` when the game was passed out. */
   won: boolean | null;
   gameValue: number;
@@ -90,10 +93,12 @@ export interface ListResultsDto {
   /** Size of the lineup – it decides `opponentBonusPerGame`. */
   playerCount: number;
   gameCount: number;
-  /** Games that were played, so `gameCount - passedOutCount`. */
+  /** Games that were played, so `gameCount - passedOutCount - timedOutCount`. */
   playedCount: number;
-  /** Games that were passed out ("Eingepasst"). */
+  /** Games that were passed out ("Eingepasst"), without the timed out ones. */
   passedOutCount: number;
+  /** Games that ended because the time was up ("Zeit ausgelaufen"). */
+  timedOutCount: number;
   /** Sum of the Spielwerte of all games, passed out ones included (as 0). */
   totalGameValue: number;
   /** What a lost Alleinspiel of another player is worth here. */
@@ -142,7 +147,8 @@ export function scoreList(
   const bonusPerGame = bonusPerGameOf(playerCount, variant);
 
   const played = games.filter((game) => game.declarer !== null);
-  const passedOutCount = games.length - played.length;
+  const timedOutCount = games.filter((game) => game.declarer === null && game.timedOut).length;
+  const passedOutCount = games.length - played.length - timedOutCount;
 
   // A map, not an object: the keys are names people typed in.
   const lostBy = new Map<string, number>(lineup.map((name) => [name, 0]));
@@ -194,6 +200,7 @@ export function scoreList(
     gameCount: games.length,
     playedCount: played.length,
     passedOutCount,
+    timedOutCount,
     totalGameValue: games.reduce((sum, game) => sum + game.gameValue, 0),
     opponentBonusPerGame: bonusPerGame,
     players,

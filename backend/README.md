@@ -215,7 +215,8 @@ A game follows the four steps of README.md. The API checks every one of them:
 
 1. **Alleinspieler or Eingepasst** – `declarer` plus `passedOut`. When the game
    was passed out (`{"passedOut": true}`) nothing else may be sent – the flow is
-   over.
+   over. `{"passedOut": true, "timedOut": true}` enters the same kind of game
+   under the name "Zeit ausgelaufen".
 
    Skat is played by three people, so a bigger lineup always leaves players at
    the side. Which players sit out a round follows the Geber ("Geber-Regel"):
@@ -304,6 +305,8 @@ Every game is credited to its Alleinspieler, starting from an account of 0:
 - a **won** Alleinspiel credits the Spielwert → `positiveGameValue`
 - a **lost** Alleinspiel debits **twice** the Spielwert → `negativeGameValue`
 - an Eingepasst game changes nothing; it only increments `passedOutCount`
+- a game with Zeit ausgelaufen changes nothing either; it increments
+  `timedOutCount` instead
 
 The final result (`total`) adds two more parts to that account:
 
@@ -1185,9 +1188,11 @@ Reading is allowed for both roles.
       "declarer": 5,
       "defender": 1,
       "passedOut": 0,
+      "timedOut": 0,
       "declarerShare": 83.3,
       "defenderShare": 16.7,
-      "passedOutShare": 0
+      "passedOutShare": 0,
+      "timedOutShare": 0
     },
     "declarer": { "played": 5, "won": 4, "lost": 1, "winShare": 80 },
     "hand": { "played": 2, "won": 2, "share": 40, "winShare": 100 },
@@ -1209,10 +1214,11 @@ Reading is allowed for both roles.
 
 A round the player is part of is exactly one of three things, so the roles add up
 to his `gamesPlayed`: his own **Alleinspiel**, a **Gegenspiel** (somebody else
-played) or a round that was **passed out**. `declarerShare` / `defenderShare` /
-`passedOutShare` are those roles as a share of `played` – "in how many of his
+played) or a round **nobody played** – `passedOut` (Eingepasst) or `timedOut`
+(Zeit ausgelaufen). `declarerShare` / `defenderShare` / `passedOutShare` /
+`timedOutShare` are those roles as a share of `played` – "in how many of his
 games was he the Alleinspieler, a Gegenspieler, or was the round passed out?" –,
-which is why the three shares add up to 100 %.
+which is why the four shares add up to 100 %.
 
 The blocks below follow the same pattern: `played` is the number of games in that
 block, `share` is it in percent of the right total (his Alleinspiele) and
@@ -1250,13 +1256,16 @@ its totals and the ranking never disagree. Reading is allowed for both roles.
     "totalGames": 11,
     "playedGames": 10,
     "passedOutGames": 1,
+    "timedOutGames": 0,
     "outcomes": {
       "won": 6,
       "lost": 4,
       "passedOut": 1,
+      "timedOut": 0,
       "wonShare": 54.5,
       "lostShare": 36.4,
-      "passedOutShare": 9.1
+      "passedOutShare": 9.1,
+      "timedOutShare": 0
     },
     "gameTypes": [
       { "gameType": "HERZ", "played": 3, "won": 2, "lost": 1, "share": 30, "winShare": 66.7 },
@@ -1289,8 +1298,9 @@ The example shortens `features` to `hand`; the response always contains all six
 feature objects, each with the full `byGameType` list.
 
 `totalGames` counts every entered round, including passed-out games.
-`playedGames` counts only decided Alleinspiele (won or lost); `passedOutGames` is
-the rest. The three `outcomes` counts therefore add up to `totalGames`. Their
+`playedGames` counts only decided Alleinspiele (won or lost); the rest is
+`passedOutGames` (Eingepasst) and `timedOutGames` (Zeit ausgelaufen). The four
+`outcomes` counts therefore add up to `totalGames`. Their
 shares are percentages of `totalGames`, rounded to one decimal, and the rounding
 difference goes to the largest part so that they add up to **exactly 100**.
 
@@ -1746,6 +1756,7 @@ lineup of the wrong size, a duplicate name or an invalid game.
         "sittingOutPlayers": ["Dora"],
         "dealer": "Dora",
         "passedOut": true,
+        "timedOut": false,
         "declarer": null,
         "gameType": null,
         "hand": false,
@@ -1793,6 +1804,7 @@ roles, also after the list was submitted.
     "gameCount": 4,
     "playedCount": 3,
     "passedOutCount": 1,
+    "timedOutCount": 0,
     "totalGameValue": 163,
     "opponentBonusPerGame": 30,
     "players": [
@@ -2141,6 +2153,9 @@ A game that was passed out needs nothing else – the flow ends after step 1:
 { "passedOut": true, "note": "alle eingepasst" }
 ```
 
+`"timedOut": true` next to it enters the game as "Zeit ausgelaufen". It is scored
+and dealt exactly like Eingepasst, only its name and its counters differ.
+
 → `201` with `declarer: null`, `gameType: null`, `won: null`, `gameValue: 0`,
 `positiveGameValue: 0`, `negativeGameValue: 0`.
 
@@ -2271,6 +2286,7 @@ reopened on the same evening, both are `false`/`OPEN` again.
 | `players`                                                 | string[]                                                          | API – the three players of the round          |
 | `sittingOutPlayers`                                       | string[]                                                          | API – the lineup minus the three above        |
 | `passedOut`                                               | boolean                                                           | client – step 1                               |
+| `timedOut`                                                | boolean                                                           | client – step 1, "Zeit ausgelaufen"           |
 | `declarer`                                                | string \| null                                                    | client – step 1, `null` when passed out       |
 | `gameType`                                                | `KARO` \| `HERZ` \| `PIK` \| `KREUZ` \| `GRAND` \| `NULL` \| null | client – step 2, `null` when passed out       |
 | `hand`, `schneiderAnnounced`, `schwarzAnnounced`, `offen` | boolean                                                           | client – step 2                               |
@@ -2308,6 +2324,7 @@ The result table of one list, as answered by
 | `gameCount`            | number   | all games of the list                              |
 | `playedCount`          | number   | games that were played                             |
 | `passedOutCount`       | number   | Eingepasst games                                   |
+| `timedOutCount`        | number   | Zeit ausgelaufen games                             |
 | `totalGameValue`       | number   | sum of the `gameValue` of all games                |
 | `opponentBonusPerGame` | number   | `40` / `30` / `24` for 3 / 4 / 5 players           |
 | `players`              | Result[] | one row per player, in seating order               |

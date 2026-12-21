@@ -522,6 +522,14 @@ describe('gameSchema – passed out games', () => {
     expect(gameSchema.parse({ passedOut: true })).toEqual({ passedOut: true });
   });
 
+  it('accepts Zeit ausgelaufen as the reason why nobody played', () => {
+    expect(gameSchema.parse({ passedOut: true, timedOut: true })).toEqual({
+      passedOut: true,
+      timedOut: true,
+    });
+    expect(() => gameSchema.parse({ passedOut: true, timedOut: 'ja' })).toThrow();
+  });
+
   it('requires the Alleinspieler when the game was played', () => {
     expect(() => gameSchema.parse({ passedOut: false, gameType: 'GRAND', won: true })).toThrow();
   });
