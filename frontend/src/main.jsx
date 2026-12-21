@@ -2141,6 +2141,8 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
   // vom Ergebnis).
   const [game, setGame] = useState(() => wizardGame(existingGame))
   const [custom, setCustom] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const players = list.players?.map((p) => p.name) || []
   const matadorChoices = [1, 2, 3, 4]
   const [nextRound, setNextRound] = useState(undefined)
@@ -2172,6 +2174,9 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
   // zwischen Null und Farbspiel/Grand werden die Stufen zurückgesetzt – sonst nähme
   // ein Pik-Spiel das „Offen“ (und „Hand“) eines Null Ouvert mit.
   function selectGameType(id) {
+    // Die gewählte Spielart noch einmal antippen ändert nichts – sonst stünde bei
+    // „Null Hand“ wieder „Null Einfach“, gespeichert würde aber Null Hand.
+    if (id === game.gameType) return
     const isNull = id === 'NULL'
     const crossed = (game.gameType === 'NULL') !== isNull
     // Ein Grand kennt höchstens 4 Spitzen: Wer von einem Farbspiel „mit 7“ kommt,
@@ -2204,15 +2209,24 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
     setStep(target)
   }
 
+  // Während gespeichert wird, ist der Knopf gesperrt. Das Ref greift schon vor dem
+  // nächsten Rendern – ein Doppeltipp trüge das Spiel sonst zweimal ein.
+  async function save(payload) {
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try { await onSave(payload) } finally { savingRef.current = false; setSaving(false) }
+  }
+
   function next() {
-    if (step === 1 && game.passedOut) return onSave({ passedOut: true, note: game.note })
+    if (step === 1 && game.passedOut) return save({ passedOut: true, note: game.note })
     if (step === 2 && game.gameType === 'NULL') return go(4)
     if (step < 4) return go(step + 1)
-    if (game.passedOut) return onSave({ passedOut: true, note: game.note })
+    if (game.passedOut) return save({ passedOut: true, note: game.note })
 
     const { id, position, dealer, firstCardPlayer, players: gamePlayers, sittingOutPlayers, gameValue, positiveGameValue, negativeGameValue, nullVariant, createdAt, updatedAt, matadors, ...payload } = game
     // Ein Nullspiel hat keine Spitzen, der Server lehnt sie dort ab.
-    return onSave(game.gameType === 'NULL' ? payload : { ...payload, matadors })
+    return save(game.gameType === 'NULL' ? payload : { ...payload, matadors })
   }
 
   const crumbs = [game.passedOut ? 'Eingepasst' : game.declarer, game.gameType ? gameTypeLabel(game.gameType) : null, game.gameType !== 'NULL' && game.matadors ? `${game.matadors.suit === 'WITH' ? 'Mit' : 'Ohne'} ${game.matadors.count}` : null].filter(Boolean)
@@ -2294,8 +2308,8 @@ function GameWizard({ list, existingGame, token, tournamentId, error = '', onClo
       </div>
 
       <div className="wizard-footer">
-        <button className="secondary-button" onClick={() => step > 1 ? go(previousStep) : onClose()}><ArrowLeft size={16} /> {step > 1 ? 'Zurück' : 'Abbrechen'}</button>
-        <button className="primary-button" disabled={!canNext} onClick={next}>{step === 4 || game.passedOut ? (existingGame ? 'Spiel aktualisieren' : 'Spiel eintragen') : 'Weiter'} <ArrowRight size={16} /></button>
+        <button className="secondary-button" disabled={saving} onClick={() => step > 1 ? go(previousStep) : onClose()}><ArrowLeft size={16} /> {step > 1 ? 'Zurück' : 'Abbrechen'}</button>
+        <button className="primary-button" disabled={!canNext || saving} onClick={next}>{saving ? 'Wird gespeichert …' : step === 4 || game.passedOut ? (existingGame ? 'Spiel aktualisieren' : 'Spiel eintragen') : 'Weiter'} <ArrowRight size={16} /></button>
       </div>
     </div>
   </div>
