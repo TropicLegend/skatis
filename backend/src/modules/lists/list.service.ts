@@ -225,6 +225,42 @@ export interface ListFacets {
   series: number[];
 }
 
+/**
+ * Eine Seite der Übersicht: zuerst die Listen, an denen noch gespielt wird, dann
+ * die fertigen. Der gespeicherte Status taugt dafür nicht – eine Liste, die
+ * niemand abgegeben hat, bleibt `OPEN`, obwohl ihr Spieltag vorbei ist, und stünde
+ * sonst vor den anderen Tischen ihres Abends. Weil „läuft noch“ keine Spalte ist,
+ * sind es zwei Abfragen, über deren Grenze hinweg geblättert wird.
+ */
+async function findListPage(
+  stillPlaying: Prisma.GameListWhereInput,
+  final: Prisma.GameListWhereInput,
+  { limit, offset }: Pick<ListListsQuery, 'limit' | 'offset'>,
+): Promise<ListWithGames[]> {
+  const find = (where: Prisma.GameListWhereInput, take: number, skip: number) =>
+    prisma.gameList.findMany({
+      where,
+      include: listWithGamesInclude,
+      orderBy: [
+        { matchday: 'desc' },
+        { series: 'asc' },
+        { table: 'asc' },
+        { tableLabel: 'asc' },
+        { createdAt: 'desc' },
+      ],
+      take,
+      skip,
+    });
+
+  const [playingCount, playing] = await Promise.all([
+    prisma.gameList.count({ where: stillPlaying }),
+    find(stillPlaying, limit, offset),
+  ]);
+  const remaining = limit - playing.length;
+  if (remaining === 0) return playing;
+  return [...playing, ...(await find(final, remaining, Math.max(0, offset - playingCount)))];
+}
+
 export async function listLists(
   tournamentId: string,
   query: ListListsQuery,
@@ -244,13 +280,16 @@ export async function listLists(
   // `counted` asks what the list means now – handed in, or of a day that is
   // over – while `status` asks what is stored. A day with a playing time is
   // over at its "bis", so the boundary is today or already tomorrow.
+  const playingFrom = parseIsoDate(playingFromIso(matchdayWindowsOf(tournament.matchdayWindows)));
+  const stillPlaying: Prisma.GameListWhereInput = {
+    status: 'OPEN',
+    matchday: { gte: playingFrom },
+  };
+  const final: Prisma.GameListWhereInput = {
+    OR: [{ status: 'SUBMITTED' }, { matchday: { lt: playingFrom } }],
+  };
   if (query.counted !== undefined) {
-    const playingFrom = parseIsoDate(playingFromIso(matchdayWindowsOf(tournament.matchdayWindows)));
-    where.AND = [
-      query.counted
-        ? { OR: [{ status: 'SUBMITTED' }, { matchday: { lt: playingFrom } }] }
-        : { AND: [{ status: 'OPEN' }, { matchday: { gte: playingFrom } }] },
-    ];
+    where.AND = [query.counted ? final : stillPlaying];
   }
   // `matchday` picks the evening (several tables may share it), `from`/`to`
   // span a range of them.
@@ -264,22 +303,7 @@ export async function listLists(
   }
 
   const [rows, total, dayRows, seriesRows] = await Promise.all([
-    prisma.gameList.findMany({
-      where,
-      include: listWithGamesInclude,
-      // Offene Listen zuerst, auch wenn eine abgegebene Liste von einem neueren
-      // Spieltag stammt. Danach folgen neueste Spieltage und die Tischreihenfolge.
-      orderBy: [
-        { status: 'asc' },
-        { matchday: 'desc' },
-        { series: 'asc' },
-        { table: 'asc' },
-        { tableLabel: 'asc' },
-        { createdAt: 'desc' },
-      ],
-      take: query.limit,
-      skip: query.offset,
-    }),
+    findListPage({ AND: [where, stillPlaying] }, { AND: [where, final] }, query),
     prisma.gameList.count({ where }),
     // Nur die Werte, die es wirklich gibt: So kann die Übersicht Spieltage und
     // Serien anbieten, die jenseits der geladenen Seite liegen.

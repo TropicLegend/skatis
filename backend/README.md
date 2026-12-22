@@ -1594,7 +1594,8 @@ Query: `?matchday=` (exactly one date – the evening with all its tables),
 `?status=OPEN|SUBMITTED` (what is
 stored), `?counted=true|false` (whether the list already counts for the standing:
 handed in or of a past day), `?limit=` (1–100, default 20), `?offset=` (default
-0). Newest matchday first, then by series and table – so the sheets of an evening
+0). Sheets that are still being played come first – an open sheet of a day that is
+over is not one of them. Then newest matchday first, then by series and table – so the sheets of an evening
 come in the order of the room. A place that was used twice (a slot is free again
 after a submission) lists the younger sheet first.
 
