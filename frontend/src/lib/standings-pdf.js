@@ -31,6 +31,15 @@ const COLUMNS = [
   { label: 'Gesamt', width: 28, align: 'right' },
 ]
 
+/** Mit „Unbekannte Listen“ gibt der Spielername Platz für deren Punkte ab. */
+const COLUMNS_WITH_UNKNOWN = [
+  COLUMNS[0],
+  { ...COLUMNS[1], width: 48 },
+  ...COLUMNS.slice(2, -1),
+  { label: ['Unbekannte', 'Listen'], width: 22, align: 'right' },
+  COLUMNS.at(-1),
+]
+
 /** `TT.MM.JJJJ` für Dateiname und Kopfzeile. */
 function dateLabel(now = new Date()) {
   const day = String(now.getDate()).padStart(2, '0')
@@ -50,8 +59,8 @@ function numberLabel(value, digits = 0) {
 
 function signedLabel(value) {
   if (typeof value !== 'number' || Number.isNaN(value)) return '–'
-  if (value > 0) return `+${value}`
-  if (value < 0) return `-${Math.abs(value)}`
+  if (value > 0) return `+${numberLabel(value, 1)}`
+  if (value < 0) return `-${numberLabel(Math.abs(value), 1)}`
   return '0'
 }
 
@@ -119,14 +128,14 @@ function drawPageHeader(doc, { tournamentName, asOf, listsCounted, page }) {
 }
 
 /** Spaltenkopf; wird auf jeder Seite wiederholt. */
-function drawTableHeader(doc, y) {
+function drawTableHeader(doc, y, columns) {
   doc.setFillColor(COLORS.header)
   doc.rect(PAGE.margin, y, TABLE_WIDTH, HEADER_HEIGHT, 'F')
   doc.setTextColor(COLORS.cream)
   doc.setFont('helvetica', 'bold')
 
   let x = PAGE.margin
-  for (const column of COLUMNS) {
+  for (const column of columns) {
     const lines = Array.isArray(column.label) ? column.label : [column.label]
     doc.setFontSize(lines.length > 1 ? 6.2 : 7)
     lines.forEach((line, index) => {
@@ -142,7 +151,7 @@ function drawTableHeader(doc, y) {
 }
 
 /** Eine Zeile mit denselben Werten wie die Desktop-Rangliste. */
-function drawRow(doc, y, player, index) {
+function drawRow(doc, y, player, index, columns) {
   if (index % 2 === 1) {
     doc.setFillColor(COLORS.stripe)
     doc.rect(PAGE.margin, y, TABLE_WIDTH, ROW_HEIGHT, 'F')
@@ -162,11 +171,13 @@ function drawRow(doc, y, player, index) {
     numberLabel(player.lost),
     numberLabel(player.opponentWon),
     signedLabel(player.lastMatchdayChange),
-    numberLabel(player.score),
+    ...(columns === COLUMNS_WITH_UNKNOWN ? [signedLabel(player.unknownPoints)] : []),
+    numberLabel(player.score, 1),
   ]
 
   let x = PAGE.margin
-  COLUMNS.forEach((column, columnIndex) => {
+  columns.forEach((column, columnIndex) => {
+    const isTotal = columnIndex === columns.length - 1
     if (columnIndex === 1) {
       const group = player.group?.name
       const nameWidth = group ? column.width - 27 : column.width - 4
@@ -187,8 +198,8 @@ function drawRow(doc, y, player, index) {
     } else {
       const value = values[columnIndex]
       doc.setTextColor(COLORS.ink)
-      doc.setFont('helvetica', columnIndex === 9 ? 'bold' : 'normal')
-      doc.setFontSize(columnIndex === 9 ? 8.5 : 7.5)
+      doc.setFont('helvetica', isTotal ? 'bold' : 'normal')
+      doc.setFontSize(isTotal ? 8.5 : 7.5)
       if (column.align === 'left') doc.text(value, x + 2, y + 6.8)
       else if (column.align === 'right') doc.text(value, x + column.width - 2, y + 6.8, { align: 'right' })
       else doc.text(value, x + column.width / 2, y + 6.8, { align: 'center' })
@@ -688,6 +699,7 @@ export async function downloadStandingsPdf({ standing, statistics, tournament, a
   const { jsPDF } = await import('jspdf')
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape', compress: true })
   const tournamentName = tournament?.name ?? ''
+  const columns = tournament?.unknownListsEnabled ? COLUMNS_WITH_UNKNOWN : COLUMNS
   let page = 1
   let y = drawPageHeader(doc, {
     tournamentName,
@@ -695,7 +707,7 @@ export async function downloadStandingsPdf({ standing, statistics, tournament, a
     listsCounted: standing?.listsCounted ?? 0,
     page,
   })
-  y = drawTableHeader(doc, y)
+  y = drawTableHeader(doc, y, columns)
 
   players.forEach((player, index) => {
     if (y + ROW_HEIGHT > TABLE_BOTTOM) {
@@ -708,9 +720,9 @@ export async function downloadStandingsPdf({ standing, statistics, tournament, a
         listsCounted: standing?.listsCounted ?? 0,
         page,
       })
-      y = drawTableHeader(doc, y)
+      y = drawTableHeader(doc, y, columns)
     }
-    drawRow(doc, y, player, index)
+    drawRow(doc, y, player, index, columns)
     y += ROW_HEIGHT
   })
 

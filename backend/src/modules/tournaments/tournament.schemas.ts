@@ -126,11 +126,13 @@ export const updateTournamentSchema = z
     matchdays: matchdaysSchema.optional(),
     matchdayWindows: matchdayWindowsSchema.optional(),
     opponentBonusVariant: z.enum(['OFFICIAL', 'MATHEMATICAL']).optional(),
+    /** Lets the admin credit results without a sheet ("Unbekannte Listen"). */
+    unknownListsEnabled: z.boolean().optional(),
     password: passwordSchema.optional(),
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined), {
     message:
-      'Provide at least one of name, matchdays, matchdayWindows, opponentBonusVariant or password',
+      'Provide at least one of name, matchdays, matchdayWindows, opponentBonusVariant, unknownListsEnabled or password',
   });
 
 export const listTournamentsQuery = z.object({

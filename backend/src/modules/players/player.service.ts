@@ -267,7 +267,7 @@ export async function findPlayerOrThrow(tournamentId: string, name: string): Pro
   return player;
 }
 
-/** Removes a player – only while they are not part of any list. */
+/** Removes a player – only while neither a list nor an "Unbekannte Liste" needs them. */
 export async function deletePlayer(
   tournamentId: string,
   name: string,
@@ -282,6 +282,14 @@ export async function deletePlayer(
   if (listCount > 0) {
     throw conflict(
       `"${player.name}" plays in ${listCount} list(s) – remove them from these lists first`,
+    );
+  }
+
+  // The entries would vanish with the player – also while the feature is off.
+  const entryCount = await prisma.unknownListEntry.count({ where: { playerId: player.id } });
+  if (entryCount > 0) {
+    throw conflict(
+      `"${player.name}" has ${entryCount} entry(ies) in "Unbekannte Listen" – delete them first`,
     );
   }
 

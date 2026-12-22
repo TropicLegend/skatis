@@ -875,7 +875,7 @@ function Dashboard({ tournament, role, lists, onOpenList, onLogout, token, onCre
     if (standingAsOf !== 'current') params.set('asOf', standingAsOf)
     const query = params.size ? `?${params}` : ''
     request(`/tournaments/${tournament.id}/standings${query}`, { token }).then(setStanding).catch(() => setStanding(null))
-  }, [lists, tournament?.id, token, standingGroupId, standingAsOf, rankingRevision, tournament?.opponentBonusVariant])
+  }, [lists, tournament?.id, token, standingGroupId, standingAsOf, rankingRevision, tournament?.opponentBonusVariant, tournament?.unknownListsEnabled])
 
   // Mini-Ranglisten der Karten: Geladen wird, was noch fehlt – die Listen der
   // Spieler-Seite und die der aktuellen Seite der Übersicht.
@@ -927,10 +927,11 @@ function Dashboard({ tournament, role, lists, onOpenList, onLogout, token, onCre
         <button className="secondary-button" disabled={offset + LISTS_PAGE_SIZE >= page.total} onClick={() => setOffset(offset + LISTS_PAGE_SIZE)}>Weiter <ArrowRight size={15} /></button>
       </div>}
     </>}
-    {showRanking && standing && <TournamentRanking key={`${rankingRevision}-${standingGroupId}-${standingAsOf}-${tournament.opponentBonusVariant}`} standing={standing} tournament={tournament} token={token} groups={playerGroups} groupId={standingGroupId} asOf={standingAsOf} onGroupChange={setStandingGroupId} onAsOfChange={setStandingAsOf} onOpenPlayer={openPlayer} />}
+    {showRanking && standing && <TournamentRanking key={`${rankingRevision}-${standingGroupId}-${standingAsOf}-${tournament.opponentBonusVariant}-${tournament.unknownListsEnabled}`} standing={standing} tournament={tournament} token={token} groups={playerGroups} groupId={standingGroupId} asOf={standingAsOf} onGroupChange={setStandingGroupId} onAsOfChange={setStandingAsOf} onOpenPlayer={openPlayer} />}
     {showStats && <TournamentStats tournament={tournament} token={token} lists={lists} />}
     {showPlayers && <section className="roster-panel"><div><span className="eyebrow">Turnier-Roster</span><h2>Spieler</h2><p>Diese Namen können in Tischlisten gesetzt werden – neue Namen und Korrekturen macht der Admin.</p></div><div className="roster-content"><div className="player-tags">{players.length ? players.map((player) => editingPlayer === player.name ? <form className="player-tag-edit" key={player.name} onSubmit={(event) => renamePlayer(event, player.name)}><input autoFocus required maxLength="64" value={editedPlayerName} onChange={(event) => setEditedPlayerName(event.target.value)} /><button className="icon-button" type="submit" title="Namen speichern"><Check size={14} /></button><button className="icon-button" type="button" title="Abbrechen" onClick={() => setEditingPlayer(null)}><X size={14} /></button></form> : <span className={`player-tag${player.hiddenFromStandings ? ' player-hidden' : ''}`} key={player.name}>{player.name}{role === 'ADMIN' && <><button className="icon-button" type="button" title={`${player.name} umbenennen`} onClick={() => startEditing(player)}><Pencil size={13} /></button><button className="icon-button" type="button" aria-label={player.hiddenFromStandings ? `${player.name} in Rangliste einblenden` : `${player.name} aus Rangliste ausblenden`} title={player.hiddenFromStandings ? 'In Rangliste einblenden' : 'Aus Rangliste ausblenden'} onClick={() => togglePlayerStandingVisibility(player)}>{player.hiddenFromStandings ? <Eye size={14} /> : <EyeOff size={14} />}</button></>}</span>) : <span className="muted">Noch keine Spieler hinzugefügt</span>}</div>{role === 'ADMIN' ? <form className="player-form" onSubmit={addPlayer}><input required maxLength="64" value={playerName} onChange={(event) => setPlayerName(event.target.value)} placeholder="Name hinzufügen" /><button className="primary-button" title="Spieler hinzufügen"><Plus size={17} /></button></form> : <p className="roster-hint">Nur der Admin kann Spieler hinzufügen oder umbenennen.</p>}{role === 'ADMIN' && <div className="player-groups"><div className="player-groups-heading"><h3>Spielergruppen</h3><form onSubmit={addPlayerGroup}><input required maxLength="64" value={newGroupName} onChange={(event) => setNewGroupName(event.target.value)} placeholder="Gruppenname" /><button className="icon-button" title="Gruppe erstellen"><Plus size={17} /></button></form></div>{playerGroups.map((group) => <details className="player-group" key={group.id}><summary><span>{group.name}</span><small>{group.playerNames.length} Spieler</small></summary><button className="icon-button danger" type="button" title={`${group.name} löschen`} onClick={() => removePlayerGroup(group)}><Trash2 size={15} /></button><div className="group-members">{players.map((player) => <label key={player.name}><input type="checkbox" checked={group.playerNames.includes(player.name)} onChange={(event) => toggleGroupMember(group, player, event.target.checked)} />{player.name}</label>)}</div></details>)}</div>}{playerError && <div className="error-message">{playerError}</div>}</div></section>}
     {showPlayers && role === 'ADMIN' && <PlayerGroupMatrix players={players} groups={playerGroups} newGroupName={newGroupName} newGroupRank={newGroupRank} onNameChange={setNewGroupName} onRankChange={setNewGroupRank} onCreate={addPlayerGroup} onDelete={removePlayerGroup} onRename={renamePlayerGroup} onRankSelect={changePlayerGroupRank} onMemberToggle={toggleGroupMember} />}
+    {showPlayers && role === 'ADMIN' && tournament.unknownListsEnabled && <UnknownListsPanel tournament={tournament} token={token} players={players} onChanged={() => setRankingRevision((revision) => revision + 1)} />}
     {mobile && <SectionTabs value={section} onChange={setSection} />}
     {showCreate && <CreateListModal token={token} tournament={tournament} role={role} players={players} lists={lists} canManagePlayers={role === 'ADMIN'} onClose={() => setShowCreate(false)} onCreated={async (created) => { setShowCreate(false); await onCreated(); setFilter(created.matchday); setSeriesFilter(String(created.series)); setDefaultFiltersReady(true); setOffset(0); setReload((count) => count + 1) }} />}
     {showSettings && <TournamentSettings token={token} tournament={tournament} onClose={() => setShowSettings(false)} onUpdated={(updated, meta) => { onTournamentUpdated(updated); setShowSettings(false); if (meta && meta.passwordChanged) onLogout('Das Spielerpasswort wurde geändert – alle bisherigen Sitzungen sind beendet. Bitte melde dich neu an.') }} />}
@@ -986,6 +987,122 @@ function PlayerGroupMatrix({ players, groups, newGroupName, newGroupRank, onName
   </section>
 }
 
+const emptyUnknownList = { playerName: '', matchday: '', points: '', games: '', note: '' }
+
+/** „1.234,5“ – Punkte unbekannter Listen können halbe Werte haben. */
+function signedPoints(value) {
+  return `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toLocaleString('de-DE')}`
+}
+
+/**
+ * „Unbekannte Listen“: Ergebnisse, zu denen die Spiele fehlen. Der Admin schreibt
+ * je Eintrag genau einem Spieler Punkte und Spiele gut. Weil die Rangliste nach dem
+ * Schnitt sortiert, steht vor dem Speichern da, wie er sich dadurch ändert.
+ */
+function UnknownListsPanel({ tournament, token, players, onChanged }) {
+  const [entries, setEntries] = useState(null)
+  const [draft, setDraft] = useState(emptyUnknownList)
+  const [editing, setEditing] = useState(null)
+  const [deleting, setDeleting] = useState(null)
+  const [account, setAccount] = useState(null)
+  const [revision, setRevision] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const formRef = useRef(null)
+  const path = `/tournaments/${tournament.id}/unknown-lists`
+
+  // Nach einer Umbenennung (`players`) sollen die Einträge den neuen Namen zeigen.
+  useEffect(() => {
+    let active = true
+    request(path, { token })
+      .then((result) => { if (active) setEntries(result) })
+      .catch((problem) => { if (active) setError(errorNotice(problem)) })
+    return () => { active = false }
+  }, [path, token, players, revision])
+
+  // Der Stand des gewählten Spielers – unabhängig von Filter und Sichtbarkeit in
+  // der Rangliste, deshalb aus seiner eigenen Statistik.
+  useEffect(() => {
+    setAccount(null)
+    if (!draft.playerName) return undefined
+    let active = true
+    request(`/tournaments/${tournament.id}/standings/players/${encodeURIComponent(draft.playerName)}`, { token })
+      .then((stats) => { if (active) setAccount(stats.player) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [tournament.id, token, draft.playerName, revision])
+
+  const change = (key) => (event) => setDraft((current) => ({ ...current, [key]: event.target.value }))
+  const averageOf = (score, games) => (games > 0 ? (score / games).toLocaleString('de-DE', { maximumFractionDigits: 2 }) : '–')
+  // Beim Korrigieren steckt der alte Eintrag schon im Konto – er wird ersetzt.
+  const replaced = editing?.playerName === draft.playerName ? editing : { points: 0, games: 0 }
+  const nextGames = account ? account.gamesPlayed - replaced.games + Number(draft.games) : 0
+  const nextScore = account ? account.score - replaced.points + Number(draft.points) : 0
+
+  function startEditing(entry) {
+    setEditing(entry)
+    setDraft({ playerName: entry.playerName, matchday: entry.matchday, points: String(entry.points), games: String(entry.games), note: entry.note ?? '' })
+    setError('')
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  function stopEditing() { setEditing(null); setDraft(emptyUnknownList); setError('') }
+
+  async function save(event) {
+    event.preventDefault(); setError(''); setBusy(true)
+    try {
+      await request(editing ? `${path}/${editing.id}` : path, {
+        method: editing ? 'PUT' : 'POST',
+        token,
+        body: { ...draft, points: Number(draft.points), games: Number(draft.games) },
+      })
+      // Datum und Notiz bleiben stehen: der nächste Spieler desselben Tisches.
+      setDraft(editing ? emptyUnknownList : { ...emptyUnknownList, matchday: draft.matchday, note: draft.note })
+      setEditing(null)
+      setRevision((current) => current + 1)
+      onChanged()
+    } catch (problem) {
+      setError(errorNotice(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(entry) {
+    setDeleting(null); setError('')
+    try {
+      await request(`${path}/${entry.id}`, { method: 'DELETE', token })
+      if (editing?.id === entry.id) stopEditing()
+      setRevision((current) => current + 1)
+      onChanged()
+    } catch (problem) { setError(errorNotice(problem)) }
+  }
+
+  return <section className="roster-panel group-matrix-panel unknown-lists-panel">
+    <div><span className="eyebrow">Admin-Bereich</span><h2>Unbekannte Listen</h2><p>Für Ergebnisse, zu denen die einzelnen Spiele fehlen. Jeder Eintrag gehört zu einem Spieler und zählt in der Rangliste, aber nicht in den Spielstatistiken.</p></div>
+    <div className="roster-content">
+      <form ref={formRef} className="unknown-list-form" onSubmit={save}>
+        <label>Spieler<select required value={draft.playerName} onChange={change('playerName')}><option value="">Bitte wählen</option>{players.map((player) => <option key={player.name}>{player.name}</option>)}</select></label>
+        <label>Datum<input required type="date" max={localDateIso()} value={draft.matchday} onChange={change('matchday')} /></label>
+        <label>Punkte<input required type="number" step="0.5" min="-100000" max="100000" value={draft.points} onChange={change('points')} placeholder="z. B. −120" /></label>
+        <label>Spiele<input required type="number" inputMode="numeric" step="1" min="0" max="10000" value={draft.games} onChange={change('games')} placeholder="z. B. 36" /></label>
+        <label className="wide">Notiz (optional)<input maxLength="200" value={draft.note} onChange={change('note')} placeholder="z. B. Zettel Tisch 3 verloren" /></label>
+        <p className="field-hint wide">Punkte sind das Endergebnis der Liste, also mit ±50 und Gegenspielpunkten. Abzüge mit Minus eintragen.</p>
+        {account && draft.points !== '' && draft.games !== '' && <p className="unknown-list-preview wide" aria-live="polite">Schnitt von {draft.playerName}: <strong>{averageOf(account.score, account.gamesPlayed)}</strong> → <strong>{averageOf(nextScore, nextGames)}</strong> Punkte je Spiel</p>}
+        <div className="unknown-list-actions wide">
+          {editing && <button type="button" className="secondary-button" onClick={stopEditing}>Abbrechen</button>}
+          <button className="primary-button" disabled={busy}>{editing ? <>Änderung speichern <Check size={16} /></> : <><Plus size={17} /> Eintragen</>}</button>
+        </div>
+      </form>
+      {error && <div className="error-message">{error}</div>}
+      {entries?.length === 0 && <p className="empty-state group-matrix-empty">Noch keine unbekannten Listen eingetragen.</p>}
+      {entries?.length > 0 && <div className="evening-table-scroll"><table className="detail-table unknown-list-table"><thead><tr><th>Spieler</th><th>Datum</th><th>Punkte</th><th>Spiele</th><th>Notiz</th><th aria-label="Aktionen" /></tr></thead><tbody>
+        {entries.map((entry) => <tr key={entry.id}><td>{entry.playerName}</td><td>{entry.matchday.split('-').reverse().join('.')}</td><td><strong>{signedPoints(entry.points)}</strong></td><td>{entry.games}</td><td>{entry.note ?? '–'}</td><td className="unknown-list-buttons"><button className="icon-button" type="button" title="Eintrag ändern" aria-label={`Eintrag von ${entry.playerName} ändern`} onClick={() => startEditing(entry)}><Pencil size={14} /></button><button className="icon-button danger" type="button" title="Eintrag löschen" aria-label={`Eintrag von ${entry.playerName} löschen`} onClick={() => setDeleting(entry)}><Trash2 size={15} /></button></td></tr>)}
+      </tbody></table></div>}
+    </div>
+    {deleting && <ConfirmSheet title="Eintrag löschen?" text={`${signedPoints(deleting.points)} Punkte und ${deleting.games} Spiele von ${deleting.playerName} zählen dann nicht mehr für die Rangliste.`} onConfirm={() => remove(deleting)} onCancel={() => setDeleting(null)} />}
+  </section>
+}
+
 /**
  * Die Tab-Leiste der Handy-Ansicht: die vier Bereiche der Übersicht, mit einem
  * gleitenden Feld hinter dem aktiven Tab. Auf dem Desktop gibt es sie nicht – dort
@@ -1034,6 +1151,7 @@ function TournamentSettings({ token, tournament, onClose, onUpdated }) {
   const [matchdays, setMatchdays] = useState(tournament.matchdays || [])
   const [windows, setWindows] = useState(tournament.matchdayWindows || {})
   const [opponentBonusVariant, setOpponentBonusVariant] = useState(tournament.opponentBonusVariant || 'OFFICIAL')
+  const [unknownListsEnabled, setUnknownListsEnabled] = useState(Boolean(tournament.unknownListsEnabled))
   const [error, setError] = useState('')
   const [showPasswordDialog, setShowPasswordDialog] = useState(false)
   const [newPassword, setNewPassword] = useState('')
@@ -1048,7 +1166,7 @@ function TournamentSettings({ token, tournament, onClose, onUpdated }) {
     if (windowError) { setError(windowError); return }
     try {
       const updated = await request(`/tournaments/${tournament.id}`, {
-        method: 'PATCH', token, body: { name, matchdays, matchdayWindows, opponentBonusVariant },
+        method: 'PATCH', token, body: { name, matchdays, matchdayWindows, opponentBonusVariant, unknownListsEnabled },
       })
       onUpdated(updated, { passwordChanged: false })
     } catch (problem) {
@@ -1088,6 +1206,8 @@ function TournamentSettings({ token, tournament, onClose, onUpdated }) {
           <label>Turniername<input required minLength="3" maxLength="64" value={name} onChange={(event) => setName(event.target.value)} placeholder="Turniername" /></label>
           <MatchdayPicker value={matchdays} onChange={setMatchdays} windows={windows} onWindowsChange={setWindows} />
           <label className="bonus-variant-field">Gegenspielpunkte<select value={opponentBonusVariant} onChange={(event) => setOpponentBonusVariant(event.target.value)}><option value="OFFICIAL">Offizielle Variante (+40 / +30 / +24)</option><option value="MATHEMATICAL">Mathematisch korrekte Variante (+45 / +30 / +22,5)</option></select><small className="field-hint">Die Einstellung gilt für die Listen und die gesamte Rangliste dieses Turniers.</small></label>
+          <Toggle label="Unbekannte Listen" hint="Du kannst einzelnen Spielern Punkte und Spiele gutschreiben, wenn die Liste dazu fehlt. Den Bereich findest du danach bei den Spielern." checked={unknownListsEnabled} onChange={setUnknownListsEnabled} />
+          {tournament.unknownListsEnabled && !unknownListsEnabled && <div className="settings-warning" role="status">Nach dem Speichern zählen die vorhandenen Einträge nicht mehr und die Rangliste ändert sich sofort. Sie bleiben gespeichert und zählen wieder, sobald du die Funktion erneut aktivierst.</div>}
           <div className="password-reset-row">
             <div><strong>Mitglieds-Passwort</strong><small>Damit loggen sich die Mitglieder ein. Das Passwort wird nur geändert, wenn du es hier ausdrücklich neu setzt.</small></div>
             <button type="button" className="secondary-button" onClick={() => { setPasswordError(''); setNewPassword(''); setShowPasswordDialog(true) }}><LockKeyhole size={16} /> Mitglieds-Passwort neu setzen</button>
@@ -1230,13 +1350,14 @@ function TournamentRanking({ standing, tournament, token, groups, groupId, asOf,
             <div className="ranking-card-item"><span>Verloren</span><strong>{player.lost}</strong></div>
             <div className="ranking-card-item"><span>Gegner</span><strong>{player.opponentWon}</strong></div>
             <div className="ranking-card-item"><span>Ø / 36</span><strong>{player.averageScorePer36 ?? '–'}</strong></div>
+            {tournament.unknownListsEnabled && <div className="ranking-card-item"><span>Unbekannte Listen</span><strong>{signedValue(player.unknownPoints ?? 0)}</strong></div>}
             <div className="ranking-card-item"><span>Letzter Spieltag</span><strong>{player.lastMatchdayChange === null ? '–' : signedValue(player.lastMatchdayChange)}</strong></div>
           </div>
           <button className="secondary-button" onClick={() => onOpenPlayer(player)}>Details und Statistiken <ChevronRight size={16} /></button>
         </div></div>
       </div>)}
-    </div> : <div className="ranking-table">
-      <div className="ranking-header"><span>Rang</span><span>Spieler</span><span className="num">Spiele</span><span className="num">Ø Punkte</span><span className="num" title="Durchschnittliche Punkte pro 36 Spiele">Ø / 36</span><span className="num" title="Anzahl gewonnene Alleinspiele">Gewonnene<br />Alleinspiele</span><span className="num" title="Anzahl verlorene Alleinspiele">Verlorene<br />Alleinspiele</span><span className="num" title="Gewonnene Gegenspiele: verlorene Alleinspiele der Mitspieler">Gegner</span><span className="num" title="Punkteveränderung seit dem letzten Spieltag">± Spieltag</span><span className="num">Gesamt</span></div>
+    </div> : <div className={`ranking-table${tournament.unknownListsEnabled ? ' with-unknown' : ''}`}>
+      <div className="ranking-header"><span>Rang</span><span>Spieler</span><span className="num">Spiele</span><span className="num">Ø Punkte</span><span className="num" title="Durchschnittliche Punkte pro 36 Spiele">Ø / 36</span><span className="num" title="Anzahl gewonnene Alleinspiele">Gewonnene<br />Alleinspiele</span><span className="num" title="Anzahl verlorene Alleinspiele">Verlorene<br />Alleinspiele</span><span className="num" title="Gewonnene Gegenspiele: verlorene Alleinspiele der Mitspieler">Gegner</span><span className="num" title="Punkteveränderung seit dem letzten Spieltag">± Spieltag</span>{tournament.unknownListsEnabled && <span className="num" title="Punkte aus unbekannten Listen – in Gesamt enthalten">Unbekannte<br />Listen</span>}<span className="num">Gesamt</span></div>
       {standing.players.map((player) => <div className="ranking-row" key={player.name} role="button" tabIndex={0} title={`${player.name}: Details und Statistiken`} onClick={() => onOpenPlayer(player)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenPlayer(player) } }}>
         <strong>{player.rank ?? '–'}</strong>
         <span className="ranking-player-name">{player.name}{player.group && <small className="rank-group-label">{player.group.name}</small>}</span>
@@ -1247,6 +1368,7 @@ function TournamentRanking({ standing, tournament, token, groups, groupId, asOf,
         <span className="num">{player.lost}</span>
         <span className="num">{player.opponentWon}</span>
         <span className={`num ${player.lastMatchdayChange === null ? '' : player.lastMatchdayChange > 0 ? 'up' : player.lastMatchdayChange < 0 ? 'down' : ''}`}>{player.lastMatchdayChange === null ? '–' : signedValue(player.lastMatchdayChange)}</span>
+        {tournament.unknownListsEnabled && <span className="num" title={`${player.unknownGames ?? 0} Spiele aus unbekannten Listen`}>{signedValue(player.unknownPoints ?? 0)}</span>}
         <strong className="num">{player.score}</strong>
       </div>)}
     </div>}
@@ -1473,8 +1595,8 @@ function PlayerView({ player, standing, tournament, token, lists = [], rankings 
     </div>
 
     <div className="stats-row player-stats">
-      <div className="stat"><span>Gesamtpunkte</span><strong>{signedValue(player.score)}</strong><small>Spielpunkte, Boni und Gegenspiele</small></div>
-      <div className="stat"><span>Ø Punkte je Spiel</span><strong>{player.averageScore ?? '–'}</strong><small>der Rangwert · {player.gamesPlayed} Spiele</small></div>
+      <div className="stat"><span>Gesamtpunkte</span><strong>{signedValue(player.score)}</strong><small>Spielpunkte, Boni und Gegenspiele{player.unknownPoints ? ` · ${signedValue(player.unknownPoints)} aus unbekannten Listen` : ''}</small></div>
+      <div className="stat"><span>Ø Punkte je Spiel</span><strong>{player.averageScore ?? '–'}</strong><small>der Rangwert · {player.gamesPlayed} Spiele{player.unknownGames ? `, davon ${player.unknownGames} aus unbekannten Listen` : ''}</small></div>
       <div className="stat"><span>Ø Punkte pro 36 Spiele</span><strong>{player.averageScorePer36 ?? '–'}</strong><small>hochgerechnet auf 36 Spiele</small></div>
       <div className="stat"><span>Letzter Spieltag</span><strong className={changeClass(player.lastMatchdayChange)}>{player.lastMatchdayChange === null ? '–' : signedValue(player.lastMatchdayChange)}</strong><small>Veränderung zum Spieltag davor</small></div>
     </div>
@@ -1488,7 +1610,7 @@ function PlayerView({ player, standing, tournament, token, lists = [], rankings 
 
     <div className="player-tables">
       <section className="player-panel">
-        <div className="section-heading"><div><span className="eyebrow">Rollen</span><h2>Spielanteil</h2></div><span className="dealer-note">in {stats?.roles.played ?? player.gamesPlayed} Spielen am Tisch</span></div>
+        <div className="section-heading"><div><span className="eyebrow">Rollen</span><h2>Spielanteil</h2></div><span className="dealer-note">in {stats?.roles.played ?? '–'} Spielen am Tisch</span></div>
         {statsError && <div className="error-message">{statsError}</div>}
         {!stats && !statsError && <Skeleton lines={3} />}
         {stats && <div className="stat-grid">
@@ -1496,7 +1618,7 @@ function PlayerView({ player, standing, tournament, token, lists = [], rankings 
           {item('Anteil Gegenspieler', percentLabel(stats.roles.defenderShare), `${stats.roles.defender} × als Gegenspieler`)}
           {item('Anteil Eingepasst', percentLabel(stats.roles.passedOutShare), `${stats.roles.passedOut} × ohne Spiel`)}
           {item('Anteil Zeit ausgelaufen', percentLabel(stats.roles.timedOutShare), `${stats.roles.timedOut} × ohne Spiel`)}
-          {item('Spiele am Tisch', stats.roles.played, 'seine gesamten Spiele')}
+          {item('Spiele am Tisch', stats.roles.played, stats.player.unknownGames ? `ohne ${stats.player.unknownGames} aus unbekannten Listen` : 'seine gesamten Spiele')}
         </div>}
       </section>
       <section className="player-panel">
@@ -1511,7 +1633,7 @@ function PlayerView({ player, standing, tournament, token, lists = [], rankings 
     </div>
 
     <section className="player-panel">
-      <ProgressChart eyebrow="Entwicklung" title="Punkte über die Zeit" note="Der Kontostand nach jedem Zeitraum – er wächst nur durch eigene Alleinspiele und die Boni; die Skalierung fasst die Zeitachse zusammen." labels={chart.labels} series={chart.series} scale={scale} onScale={setScale} scales={PROGRESS_SCALES} />
+      <ProgressChart eyebrow="Entwicklung" title="Punkte über die Zeit" note={`Der Kontostand nach jedem Zeitraum – aus Alleinspielen, Boni und Gegenspielen${player.unknownPoints ? ' sowie unbekannten Listen' : ''}; die Skalierung fasst die Zeitachse zusammen.`} labels={chart.labels} series={chart.series} scale={scale} onScale={setScale} scales={PROGRESS_SCALES} />
       {historyError && <div className="error-message">{historyError}</div>}
       {!history && !historyError && <Skeleton lines={4} />}
     </section>
@@ -1547,6 +1669,13 @@ function PlayerView({ player, standing, tournament, token, lists = [], rankings 
         </tbody></table></div>
       </section>
     </div>
+
+    {stats?.unknownLists?.length > 0 && <section className="player-panel">
+      <div className="section-heading"><div><span className="eyebrow">Ohne Einzelspiele</span><h2>Unbekannte Listen</h2></div><span className="dealer-note">vom Admin eingetragen · zählen nur für die Rangliste</span></div>
+      <div className="evening-table-scroll"><table className="detail-table"><thead><tr><th>Datum</th><th>Punkte</th><th>Spiele</th><th>Notiz</th></tr></thead><tbody>
+        {stats.unknownLists.map((entry) => <tr key={entry.id}><td>{entry.matchday.split('-').reverse().join('.')}</td><td><strong>{signedPoints(entry.points)}</strong></td><td>{entry.games}</td><td>{entry.note ?? '–'}</td></tr>)}
+      </tbody></table></div>
+    </section>}
   </>
 }
 
@@ -2523,7 +2652,7 @@ function TournamentLog({ tournament, token, onClose }) {
   </div>
 }
 
-function Toggle({ label, hint, checked, disabled, onChange }) { return <button className={`toggle-row ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}`} disabled={disabled} onClick={() => onChange(!checked)}><span className="fake-check">{checked && <Check size={13} />}</span><span><strong>{label}</strong>{hint && <small>{hint}</small>}</span></button> }
+function Toggle({ label, hint, checked, disabled, onChange }) { return <button type="button" aria-pressed={checked} className={`toggle-row ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}`} disabled={disabled} onClick={() => onChange(!checked)}><span className="fake-check">{checked && <Check size={13} />}</span><span><strong>{label}</strong>{hint && <small>{hint}</small>}</span></button> }
 
 /** Die Null-Varianten – ihre festen Spielwerte kommen aus `GET /rules`. */
 function NullVariantOptions({ variant, nullValues, onChange }) {

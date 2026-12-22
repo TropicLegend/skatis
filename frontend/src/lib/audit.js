@@ -59,6 +59,19 @@ function gameText(details) {
   return parts.join(' · ')
 }
 
+/** "Anna · 16.09. · −120 Punkte · 36 Spiele · Notiz" – eine unbekannte Liste. */
+function unknownListText(details) {
+  return [
+    details?.name,
+    details?.matchday ? shortDate(details.matchday) : null,
+    details?.points === undefined ? null : `${details.points > 0 ? '+' : ''}${details.points.toLocaleString('de-DE')} Punkte`,
+    details?.games === undefined ? null : `${details.games} Spiele`,
+    details?.note,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 /**
  * A log entry as a title plus one line of detail. Everything is best effort: a
  * missing field just leaves that part out.
@@ -87,6 +100,9 @@ export function describeAuditEntry(entry) {
             ? 'Mathematisch korrekte Gegenspielpunkte'
             : 'Offizielle Gegenspielpunkte',
         )
+      }
+      if (changed.includes('unknownListsEnabled')) {
+        parts.push(`Unbekannte Listen ${details.unknownListsEnabled ? 'aktiviert' : 'deaktiviert'}`)
       }
       return { title: 'Turnier-Einstellungen geändert', detail: parts.join(' · ') }
     }
@@ -129,6 +145,15 @@ export function describeAuditEntry(entry) {
           .join(' · '),
       }
     }
+    case 'list.unknown_created':
+      return { title: 'Unbekannte Liste eingetragen', detail: unknownListText(details) }
+    case 'list.unknown_updated':
+      return {
+        title: 'Unbekannte Liste geändert',
+        detail: `${unknownListText(details.before)} → ${unknownListText(details.after)}`,
+      }
+    case 'list.unknown_deleted':
+      return { title: 'Unbekannte Liste gelöscht', detail: unknownListText(details) }
     case 'game.created':
       return { title: 'Spiel eingetragen', detail: gameText(details) }
     case 'game.updated':

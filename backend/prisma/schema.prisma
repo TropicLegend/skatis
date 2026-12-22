@@ -42,6 +42,9 @@ model Tournament {
   /// its lists count as submitted; before the "from" members may not create any.
   matchdayWindows   Json?
   opponentBonusVariant OpponentBonusVariant @default(OFFICIAL)
+  /// Whether the admin may credit results without a sheet ("Unbekannte Listen").
+  /// Switched off, the stored entries are kept but do not count.
+  unknownListsEnabled Boolean @default(false)
   adminPasswordHash String
   passwordHash      String
   /// Counts how often the player password was replaced. Tokens carry the version
@@ -53,6 +56,7 @@ model Tournament {
   lists             GameList[]
   players           Player[]
   playerGroups      PlayerGroup[]
+  unknownListEntries UnknownListEntry[]
   auditLogs         AuditLog[]
   revokedSessions   RevokedSession[]
 
@@ -72,10 +76,34 @@ model Player {
   tournament           Tournament       @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   lineups              GameListPlayer[]
   groups               PlayerGroupMembership[]
+  unknownListEntries   UnknownListEntry[]
 
   /// Within a tournament a name identifies a player.
   @@unique([tournamentId, name])
   @@map("players")
+}
+
+/// A result whose games are not known ("Unbekannte Liste"): points and games the
+/// admin credits to exactly one player. It counts for the standing only.
+model UnknownListEntry {
+  id           String     @id @default(uuid())
+  tournamentId String
+  playerId     String
+  matchday     DateTime   @db.Date
+  /// Final result of the sheet including every bonus. May be negative; half
+  /// points exist in the mathematical variant of the opponent bonus.
+  points       Float
+  /// Games the player took part in.
+  games        Int
+  note         String?    @db.VarChar(200)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  player       Player     @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@index([tournamentId, matchday])
+  @@index([playerId])
+  @@map("unknown_list_entries")
 }
 
 model PlayerGroup {

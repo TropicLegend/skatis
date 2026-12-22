@@ -137,6 +137,7 @@ tr.summary-top>td{border-top:2px solid var(--ink)}
 td.summary-label{font-weight:800;color:var(--ink);white-space:nowrap}
 /* Rangliste: zehn Spalten, jede Zeile öffnet die Spieler-Details */
 .ranking-header,.ranking-row{grid-template-columns:52px minmax(130px,1fr) 62px 80px 80px 84px 84px 70px 92px 74px;gap:12px;min-width:890px}
+.with-unknown .ranking-header,.with-unknown .ranking-row{grid-template-columns:52px minmax(130px,1fr) 62px 80px 80px 84px 84px 70px 92px 88px 74px;min-width:990px}
 .ranking-header .num,.ranking-row .num{text-align:right}
 .ranking-row{cursor:pointer;transition:background .15s}
 .ranking-row:hover,.ranking-row:focus-visible{background:rgba(37,48,43,.05)}
@@ -172,6 +173,18 @@ td.summary-label{font-weight:800;color:var(--ink);white-space:nowrap}
 .group-rank-field{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:3px;font-size:10px;color:var(--muted)}
 .group-rank-field select{min-height:30px;width:auto;padding:0 8px}
 .group-matrix td input{width:18px;height:18px;margin:0;accent-color:var(--moss)}
+.unknown-list-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.unknown-list-form label{display:grid;gap:4px;min-width:0;margin:0;font-size:11px;color:var(--muted)}
+.unknown-list-form input,.unknown-list-form select{width:100%;min-width:0;min-height:44px;margin:0;border:1px solid var(--line);border-radius:5px;padding:0 10px;background:#fff;color:var(--ink)}
+.unknown-list-form .wide{grid-column:1/-1}
+.unknown-list-form p{margin:0}
+.unknown-list-preview{padding:10px 12px;border-radius:6px;background:#eef2ec;font-size:13px;color:var(--ink)}
+.unknown-list-actions{display:flex;justify-content:flex-end;gap:10px}
+.unknown-list-table{min-width:480px}
+.unknown-list-buttons{white-space:nowrap!important;text-align:right}
+.unknown-list-buttons .icon-button{padding:4px}
+.settings-warning{margin:8px 0 14px;padding:10px 12px;border:1px solid #e9b9a6;border-radius:6px;background:#fdf1e9;font-size:12px;line-height:1.5}
+@media(max-width:700px){.unknown-list-form{grid-template-columns:1fr 1fr}}
 .group-matrix-empty{padding:20px;text-align:center;border:1px dashed var(--line);border-radius:6px}
 .letter-stepper{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:#fff}
 .letter-stepper output{min-width:32px;text-align:center;color:var(--ink);font:500 14px 'DM Mono',monospace}

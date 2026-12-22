@@ -8,6 +8,11 @@ import type { TournamentRole } from '../../lib/tokens.js';
 import { recordAudit } from '../audit/audit-log.js';
 import { MAX_LINEUP, MIN_LINEUP } from '../lists/game-rules.js';
 import { matchdayWindowsOf, playingFromIso, type MatchdayWindows } from '../lists/list-access.js';
+import {
+  toUnknownListEntryDto,
+  unknownListEntrySelect,
+  type UnknownListEntryDto,
+} from '../unknown-lists/unknown-list.mapper.js';
 import { scoreList, type ListResultsDto } from '../lists/scoring.js';
 import {
   SAME_PASSWORD_MESSAGE,
@@ -40,6 +45,7 @@ export const tournamentPublicSelect = {
   matchdays: true,
   matchdayWindows: true,
   opponentBonusVariant: true,
+  unknownListsEnabled: true,
   createdAt: true,
   updatedAt: true,
   _count: { select: { lists: true } },
@@ -54,6 +60,8 @@ export interface TournamentDto {
   /** Optional playing time per weekday – `{}` when the admin set none. */
   matchdayWindows: MatchdayWindows;
   opponentBonusVariant: 'OFFICIAL' | 'MATHEMATICAL';
+  /** Whether "Unbekannte Listen" can be entered and count for the standing. */
+  unknownListsEnabled: boolean;
   listCount: number;
   createdAt: string;
   updatedAt: string;
@@ -66,6 +74,7 @@ export function toTournamentDto(tournament: TournamentRow): TournamentDto {
     matchdays: sortedDays(tournament.matchdays),
     matchdayWindows: matchdayWindowsOf(tournament.matchdayWindows),
     opponentBonusVariant: tournament.opponentBonusVariant,
+    unknownListsEnabled: tournament.unknownListsEnabled,
     listCount: tournament._count.lists,
     createdAt: tournament.createdAt.toISOString(),
     updatedAt: tournament.updatedAt.toISOString(),
@@ -214,7 +223,7 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
     if (!group) throw notFound('Player group does not exist in this tournament');
   }
 
-  const [roster, lists, allMatchdays] = await Promise.all([
+  const [roster, lists, allMatchdays, entryRows] = await Promise.all([
     prisma.player.findMany({
       where: { tournamentId: tournament.id },
       select: {
@@ -273,7 +282,16 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
       where: { tournamentId: tournament.id },
       orderBy: { matchday: 'asc' },
     }),
+    // Switched off, the entries stay stored but do not count.
+    tournament.unknownListsEnabled
+      ? prisma.unknownListEntry.findMany({
+          where: { tournamentId: tournament.id },
+          select: unknownListEntrySelect,
+          orderBy: [{ matchday: 'asc' }, { createdAt: 'asc' }],
+        })
+      : [],
   ]);
+  const unknownLists = entryRows.map(toUnknownListEntryDto);
 
   // A sheet without its players has nothing to score: no game can be entered
   // before the lineup is complete. Such a list is left out instead of being
@@ -309,7 +327,13 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
     groups,
     results: matchdays,
     games: scorable.flatMap((list) => list.games),
-    availableMatchdays: allMatchdays.map((entry) => toIsoDate(entry.matchday)),
+    unknownLists,
+    availableMatchdays: [
+      ...new Set([
+        ...allMatchdays.map((entry) => toIsoDate(entry.matchday)),
+        ...unknownLists.map((entry) => entry.matchday),
+      ]),
+    ].sort((a, b) => a.localeCompare(b)),
   };
 }
 
@@ -323,7 +347,14 @@ interface CountedResults {
   results: ListResultsDto[];
   /** Every game of the counted lists, in the same order. */
   games: StatGame[];
+  /** The "Unbekannte Listen", oldest first – empty while the feature is off. */
+  unknownLists: UnknownListEntryDto[];
   availableMatchdays: string[];
+}
+
+/** The entries up to and including `asOf` – all of them without a date. */
+function upTo<T extends { matchday: string }>(entries: T[], asOf?: string): T[] {
+  return asOf ? entries.filter((entry) => entry.matchday <= asOf) : entries;
 }
 
 /** The standing of the tournament over all counted lists, best player first. */
@@ -331,13 +362,14 @@ export async function getTournamentStandings(
   tournamentId: string,
   options: StandingsOptions = {},
 ): Promise<TournamentStandingsDto> {
-  const { tournamentId: id, visibleRoster, groups, results, availableMatchdays } =
+  const { tournamentId: id, visibleRoster, groups, results, unknownLists, availableMatchdays } =
     await loadCountedResults(tournamentId, options.groupId);
   const snapshot = options.asOf ? results.filter((result) => result.matchday <= options.asOf!) : results;
   return {
     ...tournamentStandings(id, visibleRoster, snapshot, {
       groups,
       grouped: options.grouped,
+      unknownLists: upTo(unknownLists, options.asOf),
     }),
     availableMatchdays,
   };
@@ -353,14 +385,14 @@ export async function getStandingsHistory(
   groupBy: StandingsGroupBy,
   options: StandingsOptions = {},
 ): Promise<StandingsHistoryDto> {
-  const { tournamentId: id, visibleRoster, groups, results, availableMatchdays } = await loadCountedResults(
-    tournamentId,
-    options.groupId,
-  );
+  const { tournamentId: id, visibleRoster, groups, results, unknownLists, availableMatchdays } =
+    await loadCountedResults(tournamentId, options.groupId);
+  const entries = upTo(unknownLists, options.asOf);
   const snapshot = options.asOf ? results.filter((result) => result.matchday <= options.asOf!) : results;
   const standings = tournamentStandings(id, visibleRoster, snapshot, {
     groups,
     grouped: options.grouped,
+    unknownLists: entries,
   });
   const listDays = options.asOf
     ? availableMatchdays.filter((matchday) => matchday <= options.asOf!)
@@ -372,6 +404,7 @@ export async function getStandingsHistory(
     snapshot,
     groupBy,
     listDays,
+    entries,
   );
 }
 
@@ -382,6 +415,8 @@ export interface PlayerStatsDto extends PlayerGameStatsDto {
   listsCounted: number;
   /** The ranking row of the player – the same numbers `GET …/standings` reports. */
   player: StandingRow;
+  /** His "Unbekannte Listen", oldest first – empty while the feature is off. */
+  unknownLists: UnknownListEntryDto[];
 }
 
 /**
@@ -394,8 +429,9 @@ export async function getPlayerStats(
   tournamentId: string,
   playerName: string,
 ): Promise<PlayerStatsDto> {
-  const { tournamentId: id, roster, groups, results, games } = await loadCountedResults(tournamentId);
-  const standings = tournamentStandings(id, roster, results, { groups });
+  const { tournamentId: id, roster, groups, results, games, unknownLists } =
+    await loadCountedResults(tournamentId);
+  const standings = tournamentStandings(id, roster, results, { groups, unknownLists });
 
   const player = standings.players.find((entry) => entry.name === playerName);
   if (!player) {
@@ -406,6 +442,7 @@ export async function getPlayerStats(
     tournamentId: id,
     listsCounted: standings.listsCounted,
     player,
+    unknownLists: unknownLists.filter((entry) => entry.playerName === player.name),
     ...playerGameStats(player.name, games),
   };
 }
@@ -462,6 +499,13 @@ export async function updateTournament(
     data.opponentBonusVariant = input.opponentBonusVariant;
     changed.push('opponentBonusVariant');
   }
+  if (input.unknownListsEnabled !== undefined) {
+    data.unknownListsEnabled = input.unknownListsEnabled;
+    // The settings form always sends the switch – only a real change is logged.
+    if (input.unknownListsEnabled !== current.unknownListsEnabled) {
+      changed.push('unknownListsEnabled');
+    }
+  }
   if (input.password !== undefined) {
     data.passwordHash = await hashPassword(input.password);
     // Ein neues Spielerpasswort beendet alle laufenden Sitzungen: jedes ausgestellte
@@ -489,6 +533,9 @@ export async function updateTournament(
       ...(input.opponentBonusVariant === undefined
         ? {}
         : { opponentBonusVariant: updated.opponentBonusVariant }),
+      ...(changed.includes('unknownListsEnabled')
+        ? { unknownListsEnabled: updated.unknownListsEnabled }
+        : {}),
       ...(input.matchdayWindows === undefined
         ? {}
         : { matchdayWindows: auditWindows(input.matchdayWindows) }),

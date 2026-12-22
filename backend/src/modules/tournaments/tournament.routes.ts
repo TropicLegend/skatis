@@ -10,6 +10,7 @@ import { auditRouter } from '../audit/audit.routes.js';
 import { listRouter } from '../lists/list.routes.js';
 import { playerRouter } from '../players/player.routes.js';
 import { playerParams } from '../players/player.schemas.js';
+import { unknownListRouter } from '../unknown-lists/unknown-list.routes.js';
 import {
   authenticateTournament,
   createTournament,
@@ -219,5 +220,7 @@ tournamentRouter.delete('/:tournamentId', authenticate('ADMIN'), async (req, res
 
 tournamentRouter.use('/:tournamentId/players', playerRouter);
 tournamentRouter.use('/:tournamentId/lists', listRouter);
+/** Results without a sheet ("Unbekannte Listen") – written by admins only. */
+tournamentRouter.use('/:tournamentId/unknown-lists', unknownListRouter);
 /** The change log ("Protokoll") – readable by both roles. */
 tournamentRouter.use('/:tournamentId/log', auditRouter);

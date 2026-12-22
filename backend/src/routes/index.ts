@@ -59,6 +59,8 @@ apiRouter.get('/', (_req, res) => {
         nextRound: 'GET /api/tournaments/:tournamentId/lists/:listId/next-round',
         games: 'GET|POST /api/tournaments/:tournamentId/lists/:listId/games',
         game: 'GET|PUT|DELETE /api/tournaments/:tournamentId/lists/:listId/games/:gameId',
+        unknownLists: 'GET|POST /api/tournaments/:tournamentId/unknown-lists',
+        unknownList: 'PUT|DELETE /api/tournaments/:tournamentId/unknown-lists/:entryId',
       },
     },
   });

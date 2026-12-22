@@ -9,7 +9,8 @@ import { BASE_VALUES } from '../lists/game-rules.js';
  * numbers the standing does not have. A game the player was at the table in is
  * exactly one of three things: his own Alleinspiel, a Gegenspiel (somebody else
  * played) or a round nobody played. The latter is reported as Eingepasst and Zeit
- * ausgelaufen, so the four counts add up to `gamesPlayed` of his ranking row.
+ * ausgelaufen, so the four counts add up to `gamesPlayed` of his ranking row –
+ * minus its `unknownGames`, whose course nobody knows.
  *
  * "Gewonnen" as a Gegenspieler means the Alleinspieler lost: that is the game the
  * opponent bonus is paid for. It is counted here for the rounds the player was at
@@ -45,7 +46,7 @@ export interface StatGame {
 }
 
 export interface PlayerRoleStatsDto {
-  /** Games the player took part in – the `gamesPlayed` of the ranking row. */
+  /** Entered games he took part in – `gamesPlayed - unknownGames` of the ranking row. */
   played: number;
   /** Of those: the rounds he was the Alleinspieler in. */
   declarer: number;

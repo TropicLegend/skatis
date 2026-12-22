@@ -34,7 +34,7 @@ export interface StandingRow {
   name: string;
   /** Group label shown beside the player when they belong to a group. */
   group: { name: string; rank: number } | null;
-  /** Games of the counted lists the player took part in. */
+  /** Games of the counted lists the player took part in, plus `unknownGames`. */
   gamesPlayed: number;
   /** Alleinspiele the player won ("Gew") – the source of `wonBonus`. */
   won: number;
@@ -53,7 +53,11 @@ export interface StandingRow {
   lossPenalty: number;
   /** Bonus for the Alleinspiele the other players lost. */
   opponentBonus: number;
-  /** `points + wonBonus + lossPenalty + opponentBonus`. */
+  /** Points credited through "Unbekannte Listen" – may be negative. */
+  unknownPoints: number;
+  /** Games credited through "Unbekannte Listen", part of `gamesPlayed`. */
+  unknownGames: number;
+  /** `points + wonBonus + lossPenalty + opponentBonus + unknownPoints`. */
   score: number;
   /** `score / gamesPlayed`, rounded to two decimals. `null` without a game. */
   averageScore: number | null;
@@ -65,6 +69,8 @@ export interface StandingRow {
   averageScorePer36: number | null;
   /**
    * What the last counted matchday added to `score` – the score of that evening.
+   * The last day **with a list** decides: a later "Unbekannte Liste" of a single
+   * player would otherwise reset this value to 0 for everybody else.
    * `null` while nothing counts; a tournament with a single evening reports the
    * whole score here, because it is everything gained since the start.
    */
@@ -98,6 +104,17 @@ export interface StandingGroupInfo {
 export interface TournamentStandingsOptions {
   groups?: ReadonlyMap<string, StandingGroupInfo>;
   grouped?: boolean;
+  /** Results without a sheet; they add to `score` and `gamesPlayed` only. */
+  unknownLists?: readonly UnknownListResult[];
+}
+
+/** A credited result without a sheet ("Unbekannte Liste") of one player. */
+export interface UnknownListResult {
+  playerName: string;
+  matchday: string;
+  /** Final result including every bonus; may be negative. */
+  points: number;
+  games: number;
 }
 
 /** Rounds to two decimals and never returns a negative zero. */
@@ -116,6 +133,8 @@ interface Account {
   wonBonus: number;
   lossPenalty: number;
   opponentBonus: number;
+  unknownPoints: number;
+  unknownGames: number;
 }
 
 /** An account that was never touched. */
@@ -129,6 +148,8 @@ function emptyAccount(): Account {
     wonBonus: 0,
     lossPenalty: 0,
     opponentBonus: 0,
+    unknownPoints: 0,
+    unknownGames: 0,
   };
 }
 
@@ -167,9 +188,24 @@ export function tournamentStandings(
     }
   }
 
+  const unknownLists = options.unknownLists ?? [];
+  for (const entry of unknownLists) {
+    const account = accounts.get(entry.playerName);
+    if (!account) continue;
+
+    account.gamesPlayed += entry.games;
+    account.unknownGames += entry.games;
+    account.unknownPoints += entry.points;
+  }
+
   const rows = names.map((name) => {
     const account = accounts.get(name) ?? emptyAccount();
-    const score = account.points + account.wonBonus + account.lossPenalty + account.opponentBonus;
+    const score =
+      account.points +
+      account.wonBonus +
+      account.lossPenalty +
+      account.opponentBonus +
+      account.unknownPoints;
 
     return {
       name,
@@ -181,6 +217,8 @@ export function tournamentStandings(
       wonBonus: account.wonBonus,
       lossPenalty: account.lossPenalty,
       opponentBonus: account.opponentBonus,
+      unknownPoints: account.unknownPoints,
+      unknownGames: account.unknownGames,
       score,
       group: groupOf(name),
       // The ranking uses the unrounded average, so rounding cannot change it.
@@ -206,9 +244,15 @@ export function tournamentStandings(
   // Was der letzte Spieltag gebracht hat, ist die Differenz zum Spieltag davor im
   // Verlauf. Ein einzelner Abend berichtet sein ganzes Ergebnis: alles, was seit
   // dem Start dazukam.
-  const history = standingsHistory(tournamentId, names, lists, 'matchday');
-  const latest = history.buckets.at(-1);
-  const beforeLatest = history.buckets.at(-2);
+  // Maßgeblich ist der letzte Tag mit einer Liste; nur ohne jede Liste zählt der
+  // letzte Tag der unbekannten Listen.
+  const history = standingsHistory(tournamentId, names, lists, 'matchday', [], unknownLists);
+  const listDays = new Set(lists.map((list) => list.matchday));
+  const latestIndex = history.buckets.findLastIndex(
+    (bucket) => listDays.size === 0 || listDays.has(bucket.key),
+  );
+  const latest = history.buckets[latestIndex];
+  const beforeLatest = history.buckets[latestIndex - 1];
   const lastChange = (name: string): number | null =>
     latest === undefined ? null : (latest.score[name] ?? 0) - (beforeLatest?.score[name] ?? 0);
 
@@ -240,6 +284,8 @@ export function tournamentStandings(
       wonBonus: row.wonBonus,
       lossPenalty: row.lossPenalty,
       opponentBonus: row.opponentBonus,
+      unknownPoints: row.unknownPoints,
+      unknownGames: row.unknownGames,
       score: row.score,
       averageScore: row.average === null ? null : round2(row.average),
       averageScorePer36: row.average === null ? null : round2(row.average * SESSION_GAME_COUNT),
@@ -330,6 +376,8 @@ export function standingsHistory(
   groupBy: StandingsGroupBy = 'matchday',
   /** Every day with at least one list – also days without a counted result yet. */
   listDays: readonly string[] = [],
+  /** Results without a sheet; their days are part of the time axis, too. */
+  unknownLists: readonly UnknownListResult[] = [],
 ): StandingsHistoryDto {
   const score: Record<string, number> = {};
   const gamesPlayed: Record<string, number> = {};
@@ -350,7 +398,13 @@ export function standingsHistory(
     dayLists.push(list);
     listsByDay.set(list.matchday, dayLists);
   }
-  const timeline = [...new Set([...listDays, ...lists.map((list) => list.matchday)])]
+  const timeline = [
+    ...new Set([
+      ...listDays,
+      ...lists.map((list) => list.matchday),
+      ...unknownLists.map((entry) => entry.matchday),
+    ]),
+  ]
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b));
 
@@ -364,6 +418,13 @@ export function standingsHistory(
         score[player.name] = (score[player.name] ?? 0) + player.total;
         gamesPlayed[player.name] = (gamesPlayed[player.name] ?? 0) + player.gamesPlayed;
       }
+    }
+
+    for (const entry of unknownLists) {
+      if (entry.matchday !== day || !Object.hasOwn(score, entry.playerName)) continue;
+
+      score[entry.playerName] = (score[entry.playerName] ?? 0) + entry.points;
+      gamesPlayed[entry.playerName] = (gamesPlayed[entry.playerName] ?? 0) + entry.games;
     }
 
     const key = bucketKey(day, groupBy);

@@ -347,6 +347,26 @@ describe('api', () => {
     expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('lets only an admin write unknown lists', async () => {
+    const base = `/api/tournaments/${TOURNAMENT_ID}/unknown-lists`;
+    const { token } = issueSessionToken(TOURNAMENT_ID, 'MEMBER');
+    for (const [method, path] of [
+      ['post', base],
+      ['put', `${base}/entry-1`],
+      ['delete', `${base}/entry-1`],
+    ] as const) {
+      const denied = await request(app)[method](path).set('Authorization', `Bearer ${token}`);
+      expect(denied.status, `${method} ${path}`).toBe(403);
+    }
+
+    const { token: adminToken } = issueSessionToken(TOURNAMENT_ID, 'ADMIN');
+    const invalid = await request(app)
+      .post(base)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(invalid.status).toBe(422);
+  });
+
   it('validates the lineup of a list before touching the database', async () => {
     const { token } = issueSessionToken(TOURNAMENT_ID, 'MEMBER');
     const response = await request(app)
@@ -392,6 +412,7 @@ describe('api', () => {
       ['get', `/api/tournaments/${TOURNAMENT_ID}/standings`],
       ['get', `/api/tournaments/${TOURNAMENT_ID}/standings/history`],
       ['get', `/api/tournaments/${TOURNAMENT_ID}/standings/players/Anna`],
+      ['get', `/api/tournaments/${TOURNAMENT_ID}/unknown-lists`],
     ] as const;
 
     for (const [method, path] of paths) {

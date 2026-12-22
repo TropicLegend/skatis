@@ -192,7 +192,8 @@ tournament once and can then be put on a list:
 - Because the lineup decides who deals in which round, it can only be changed
   while the list has **no games** yet – afterwards the request is rejected with
   `409`.
-- A player can only be deleted while they are not part of any list.
+- A player can only be deleted while they are not part of any list and have no
+  [unknown list](#unknown-lists).
 - `PATCH …/players/:playerName` corrects a name. That is the only way to fix a
   typo, because a player who plays in a list cannot be deleted. The names recorded
   in already entered games are rewritten as well. Adding, renaming and removing a
@@ -393,7 +394,7 @@ The whole `total` of the sheet is carried over, part by part:
   the evening, the bonus goes to the whole lineup, not only to the three players
   at the table.
 
-`score = points + wonBonus + lossPenalty + opponentBonus` adds those parts up
+`score = points + wonBonus + lossPenalty + opponentBonus + unknownPoints` adds those parts up
 over all counted lists – the sum of the `total` column of the player's sheets.
 Several tables of one evening are simply several lists, so a player who sat at two
 of them collects both.
@@ -413,6 +414,10 @@ games, and which is what keeps a long tournament fair when not everybody is ther
 every week. The standing sorts by it, best first. The unrounded average decides
 the order, so rounding the output to two decimals can never change who is in
 front.
+
+When the admin switched on `unknownListsEnabled`, the [unknown lists](#unknown-lists)
+are added on top: `unknownPoints` to `score` and `unknownGames` to `gamesPlayed`.
+They do not change `listsCounted`, `matchdaysCounted` or any game statistics.
 
 - Players with the **same average share a rank**, and the next rank skips the
   ones taken (1, 1, 3).
@@ -1212,8 +1217,10 @@ Reading is allowed for both roles.
 }
 ```
 
+`unknownLists` lists his [unknown lists](#unknown-lists), oldest first.
+
 A round the player is part of is exactly one of three things, so the roles add up
-to his `gamesPlayed`: his own **Alleinspiel**, a **Gegenspiel** (somebody else
+to his `gamesPlayed` minus `unknownGames`: his own **Alleinspiel**, a **Gegenspiel** (somebody else
 played) or a round **nobody played** – `passedOut` (Eingepasst) or `timedOut`
 (Zeit ausgelaufen). `declarerShare` / `defenderShare` / `passedOutShare` /
 `timedOutShare` are those roles as a share of `played` – "in how many of his
@@ -1336,13 +1343,16 @@ Passwords never appear in the log – only the fact that one was changed.
 
 | Action                | Recorded when                            | `details`                                                                  |
 | --------------------- | ---------------------------------------- | -------------------------------------------------------------------------- |
-| `tournament.updated`  | tournament settings were changed         | `changed` (`name` / `matchdays` / `matchdayWindows` / `password`), `name`, `matchdays`, `matchdayWindows` (weekday → `"18:00-22:30"`) |
+| `tournament.updated`  | tournament settings were changed         | `changed` (`name` / `matchdays` / `matchdayWindows` / `opponentBonusVariant` / `unknownListsEnabled` / `password`), `name`, `matchdays`, `matchdayWindows` (weekday → `"18:00-22:30"`) |
 | `list.created`        | a list was created                       | `listId`, `matchday`, `series`, `table`, `playerNames`                       |
 | `list.deleted`        | an admin deleted a list                  | `listId`, `matchday`, `series`, `table`, `gameCount`                         |
 | `list.submitted`      | a list was handed in                     | `listId`, `matchday`, `series`, `table`                                      |
 | `list.reopened`       | an admin handed a list back              | `listId`, `matchday`, `series`, `table`                                      |
 | `list.lineup_changed` | the players of a list were replaced      | `listId`, `matchday`, `series`, `table`, `playerNames`                       |
 | `list.moved`          | an admin corrected "Serie"/"Tisch"      | `listId`, `matchday`, `fromSeries`, `fromTable`, `series`, `table`           |
+| `list.unknown_created` | an admin entered an unknown list        | `name`, `matchday`, `points`, `games`, `note`                                |
+| `list.unknown_updated` | an admin changed an unknown list        | `before`, `after` – each like `list.unknown_created`                         |
+| `list.unknown_deleted` | an admin deleted an unknown list        | like `list.unknown_created`                                                  |
 | `game.created`        | a game was entered                       | `listId`, `gameId`, `position`, `declarer`, `gameType`, `gameValue`, `won`   |
 | `game.updated`        | a game was replaced                      | like `game.created`                                                         |
 | `game.deleted`        | a game was removed                       | like `game.created`, without the game fields when the row was already gone    |
@@ -1385,6 +1395,7 @@ Every field is optional, at least one is required.
 | `matchdays`       | number[] | 1–7 unique weekdays                                              |
 | `matchdayWindows` | object   | playing time per weekday – see below                             |
 | `opponentBonusVariant` | string | `OFFICIAL` (default) or `MATHEMATICAL`                       |
+| `unknownListsEnabled` | boolean | switches the [unknown lists](#unknown-lists) on or off (default `false`) |
 | `password`        | string   | 8–128 characters, sets a new player one                          |
 
 An admin uses `matchdays` to steer **when** members may work on lists: a member
@@ -1516,7 +1527,37 @@ already taken, `422` invalid or reserved new name.
 Admin only.
 
 **Errors:** `403` member token, `404` unknown player, `409` the player plays in a
-list (answer contains the number of lists in `details`).
+list or has unknown lists, also while that feature is switched off.
+
+### Unknown lists
+
+("Unbekannte Listen", `src/modules/unknown-lists`) Results whose single games are
+not known, for example because a sheet was lost. An admin credits points and games
+to **exactly one player** per entry. The feature is off by default and switched on
+with `unknownListsEnabled` in `PATCH /tournaments/:tournamentId`. Switched off, the
+entries stay stored but neither count nor appear anywhere.
+
+| Method   | Path                                              | Token | Answer                    |
+| -------- | ------------------------------------------------- | ----- | ------------------------- |
+| `GET`    | `/tournaments/:tournamentId/unknown-lists`          | any   | `200`, newest day first – `[]` while switched off |
+| `POST`   | `/tournaments/:tournamentId/unknown-lists`          | ADMIN | `201`, the entry          |
+| `PUT`    | `/tournaments/:tournamentId/unknown-lists/:entryId` | ADMIN | `200`, the entry          |
+| `DELETE` | `/tournaments/:tournamentId/unknown-lists/:entryId` | ADMIN | `204`                     |
+
+| Field        | Type           | Rules                                                               |
+| ------------ | -------------- | ------------------------------------------------------------------- |
+| `playerName` | string         | a player of the tournament                                          |
+| `matchday`   | string         | `YYYY-MM-DD`, any weekday, not in the future                        |
+| `points`     | number         | final result including all bonuses; negative and half points allowed |
+| `games`      | number         | integer, `0` or more – not `0` together with `points: 0`            |
+| `note`       | string \| null | optional, up to 200 characters                                      |
+
+An entry is part of the standing and its history from its `matchday` on. Its day can
+be picked with `asOf`. `lastMatchdayChange` always refers to the last day with a
+list, so an entry dated later does not reset it for the other players.
+
+**Errors:** `403` member token, `404` unknown player or entry, `409` the feature is
+switched off, `422` invalid payload.
 
 ### Lists
 
@@ -2226,6 +2267,7 @@ when you report a problem.
 | `name`                   | string   | display name, not unique                  |
 | `matchdays`              | number[] | ISO weekdays, `1` = Monday … `7` = Sunday |
 | `matchdayWindows`        | object   | optional playing time per weekday, `{}`   |
+| `unknownListsEnabled`    | boolean  | whether unknown lists count               |
 | `listCount`              | number   | how many lists exist                      |
 | `createdAt`, `updatedAt` | string   | ISO 8601                                  |
 
@@ -2361,7 +2403,7 @@ is over, several of which may belong to the same matchday.
 | --------------- | -------------- | ----------------------------------------------------------------- |
 | `rank`          | number \| null | `1` is the best; `null` while the player has no game              |
 | `name`          | string         |                                                                   |
-| `gamesPlayed`   | number         | Σ `gamesPlayed` of the counted lists                              |
+| `gamesPlayed`   | number         | Σ `gamesPlayed` of the counted lists plus `unknownGames`          |
 | `won`           | number         | Σ `won` – won Alleinspiele of the player                          |
 | `lost`          | number         | Σ `lost` – lost Alleinspiele of the player                        |
 | `opponentWon`   | number         | Σ `opponentWon` – lost Alleinspiele of the others                 |
@@ -2369,7 +2411,9 @@ is over, several of which may belong to the same matchday.
 | `wonBonus`      | number         | Σ `wonBonus` – `+50` per won Alleinspiel                          |
 | `lossPenalty`   | number         | Σ `lossPenalty` – `-50` per lost Alleinspiel                      |
 | `opponentBonus` | number         | Σ `opponentBonus` – for the Alleinspiele the others lost          |
-| `score`         | number         | `points + wonBonus + lossPenalty + opponentBonus`                 |
+| `unknownPoints` | number         | points of the player's [unknown lists](#unknown-lists)            |
+| `unknownGames`  | number         | games of the player's unknown lists, part of `gamesPlayed`        |
+| `score`         | number         | `points + wonBonus + lossPenalty + opponentBonus + unknownPoints` |
 | `averageScore`  | number \| null | `score / gamesPlayed`, rounded to two decimals; the ranking value |
 | `averageScorePer36` | number \| null | `averageScore` projected on `SESSION_GAME_COUNT` (36) games – a comparable size for players with a different number of games |
 | `lastMatchdayChange` | number \| null | what the last counted matchday added to `score` (the difference to the matchday before it in the [history](#get-tournamentstournamentidstandingshistory)); with a single evening it is the whole `score`, `null` while nothing counts |
