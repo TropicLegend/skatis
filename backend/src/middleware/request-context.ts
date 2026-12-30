@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { logger } from '../lib/logger.js';
+import { clientIp } from '../lib/security-log.js';
 
 const REQUEST_ID_PATTERN = /^[\w.:-]{1,128}$/;
 
@@ -14,21 +15,30 @@ export const requestId: RequestHandler = (req, res, next) => {
   next();
 };
 
-/** Logs one line per finished request. */
+/** Probes ask every few seconds – as long as they succeed they are only noise. */
+const HEALTH_PATH = /^\/api\/health(\/|\?|$)/;
+
+/** Logs one line per request, also when the caller hangs up before the answer. */
 export const requestLogger: RequestHandler = (req, res, next) => {
   const startedAt = process.hrtime.bigint();
+  // Not known any more once the connection is closed.
+  const ip = clientIp(req);
 
-  res.on('finish', () => {
+  res.on('close', () => {
     const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
-    logger.info(
+    const completed = res.writableFinished;
+    const quiet = completed && res.statusCode < 400 && HEALTH_PATH.test(req.originalUrl);
+
+    logger[quiet ? 'debug' : 'info'](
       {
         requestId: res.locals.requestId,
+        clientIp: ip,
         method: req.method,
         path: req.originalUrl,
-        status: res.statusCode,
+        ...(completed ? { status: res.statusCode } : {}),
         durationMs: Math.round(durationMs * 100) / 100,
       },
-      'request completed',
+      completed ? 'request completed' : 'request aborted by the client',
     );
   });
 

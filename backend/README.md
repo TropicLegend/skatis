@@ -2446,6 +2446,37 @@ a list holds at most 200 games, and a tournament at most 2,000 players, 20,000 l
 and 10,000 unknown lists (`MAX_…_PER_TOURNAMENT`). One more answers `409`; what is
 already there stays usable.
 
+## Logging
+
+The API writes one JSON object per line to the standard output (readable text during
+development). Every line has `level` (`error`, `warn`, `info`, …), `time` (ISO 8601)
+and `msg`; lines about a request also have `requestId` and `clientIp`.
+
+| `msg`                           | Level   | When                                                     |
+| ------------------------------- | ------- | -------------------------------------------------------- |
+| `request completed`             | `info`  | every answer, with `status` and `durationMs`; successful health checks only at `debug` |
+| `request aborted by the client` | `info`  | the caller hung up before the answer                     |
+| `request rejected`              | `warn`  | additionally for a `4xx`, with `code` and `reason`       |
+| `request failed`                | `error` | additionally for a `5xx`, with the error and its stack   |
+
+What matters for security carries an `event`. Passwords and tokens are never logged:
+
+| `event`                | Level  | Further fields                                                         |
+| ---------------------- | ------ | ---------------------------------------------------------------------- |
+| `auth.login_failed`    | `warn` | `tournamentId`, `reason`: `unknown_tournament`, `wrong_password` or `locked` (refused by `LOGIN_FAILURE_MAX`, the password was not checked) |
+| `auth.login_succeeded` | `info` | `tournamentId`, `role`                                                 |
+| `auth.token_rejected`  | `info` | `reason`: `invalid`, `expired` or `ended`                              |
+| `tournament.created`   | `info` | `tournamentId`                                                         |
+
+```json
+{"level":"warn","time":"2026-12-30T12:00:00.000Z","event":"auth.login_failed","tournamentId":"K7M2P4QX","reason":"wrong_password","clientIp":"203.0.113.7","requestId":"…","msg":"login failed"}
+```
+
+Tools such as CrowdSec or fail2ban can ban addresses by these lines, so `event`,
+`reason`, `clientIp` and `tournamentId` are an interface: rename them only together
+with the rules that read them. **`TRUST_PROXY` has to name the reverse proxy**, or
+`clientIp` is the address of the proxy – and a ban would hit everybody.
+
 ## Security notes
 
 What the API already does:
@@ -2491,8 +2522,8 @@ What you have to do:
   Terminating TLS at a reverse proxy is fine; set HSTS there.
 - The API does not limit requests per caller address. Limit `POST /api/tournaments`
   and the login in the reverse proxy if the API is open to the internet.
-- If something in front of the API needs its `X-Forwarded-For` to be believed, name
-  that proxy in **`TRUST_PROXY`** – and only that one: whoever connects from a
+- Name the reverse proxy in **`TRUST_PROXY`**, so that the [log](#logging) shows the
+  address of the caller – and only that one: whoever connects from a
   trusted address decides which address the API sees as the caller.
 - Set **`CORS_ORIGIN`** to the origin of your frontend instead of `*`.
 - Keep `JWT_SECRET` secret and random (at least 32 characters): whoever knows it

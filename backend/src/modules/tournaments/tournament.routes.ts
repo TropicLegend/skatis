@@ -2,9 +2,10 @@ import { Router, type Response } from 'express';
 import { env } from '../../config/env.js';
 import { unauthorized } from '../../lib/http-error.js';
 import { changeTournament } from '../../lib/tournament-change.js';
+import { logSecurityEvent } from '../../lib/security-log.js';
 import { issueSessionToken } from '../../lib/tokens.js';
 import { authenticate, currentAuth } from '../../middleware/authenticate.js';
-import { attemptLimiter } from '../../middleware/rate-limit.js';
+import { attemptLimiter, type Attempt } from '../../middleware/rate-limit.js';
 import { revokeSession } from '../../lib/revoked-sessions.js';
 import { auditRouter } from '../audit/audit.routes.js';
 import { listRouter } from '../lists/list.routes.js';
@@ -52,6 +53,7 @@ const loginAttempts = attemptLimiter(env.LOGIN_FAILURE_MAX, env.RATE_LIMIT_WINDO
 tournamentRouter.post('/', async (req, res) => {
   const body = createTournamentSchema.parse(req.body ?? {});
   const tournament = await createTournament(body);
+  logSecurityEvent(req, res, { event: 'tournament.created', tournamentId: tournament.id });
 
   res.status(201).json({ data: tournament });
 });
@@ -83,13 +85,23 @@ tournamentRouter.post('/:tournamentId/session', async (req, res) => {
 
   // Counted before the password is checked and given back when it was right –
   // see `attemptLimiter`.
-  const attempt = loginAttempts.begin(tournamentId);
+  let attempt: Attempt;
+  try {
+    attempt = loginAttempts.begin(tournamentId);
+  } catch (error) {
+    logSecurityEvent(req, res, { event: 'auth.login_failed', tournamentId, reason: 'locked' });
+    throw error;
+  }
 
   const authentication = await authenticateTournament(tournamentId, password);
-  if (!authentication) {
+  if (typeof authentication === 'string') {
+    const reason = authentication;
+    logSecurityEvent(req, res, { event: 'auth.login_failed', tournamentId, reason });
     throw unauthorized('Invalid tournament id or password');
   }
   attempt.release();
+  const { role } = authentication;
+  logSecurityEvent(req, res, { event: 'auth.login_succeeded', tournamentId, role });
 
   const { token, expiresAt } = issueSessionToken(
     tournamentId,

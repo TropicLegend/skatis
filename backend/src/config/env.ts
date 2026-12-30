@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 
@@ -136,6 +136,8 @@ function formatIssues(error: z.ZodError): string {
 }
 
 function loadEnv(): Env {
+  // Quiet: its greeting is no JSON and would be the only such line of the log.
+  loadDotenv({ quiet: true });
   const parsed = envSchema.safeParse(process.env);
   if (!parsed.success) {
     throw new Error(

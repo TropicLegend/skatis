@@ -1,5 +1,7 @@
 import type { Request, RequestHandler } from 'express';
+import jwt from 'jsonwebtoken';
 import { forbidden, unauthorized } from '../lib/http-error.js';
+import { logSecurityEvent } from '../lib/security-log.js';
 import { isSessionRevoked } from '../lib/revoked-sessions.js';
 import { currentSessionVersion } from '../lib/session-version.js';
 import { normalizeTournamentId } from '../lib/tournament-id.js';
@@ -22,7 +24,7 @@ export interface RequestAuth {
  * those roles (no roles = any authenticated role).
  */
 export function authenticate(...allowedRoles: readonly TournamentRole[]): RequestHandler {
-  return async (req, _res, next) => {
+  return async (req, res, next) => {
     const header = req.header('authorization');
     if (!header || !header.toLowerCase().startsWith('bearer ')) {
       next(unauthorized('Missing bearer token'));
@@ -38,7 +40,9 @@ export function authenticate(...allowedRoles: readonly TournamentRole[]): Reques
     let claims;
     try {
       claims = verifySessionToken(token);
-    } catch {
+    } catch (error) {
+      const reason = error instanceof jwt.TokenExpiredError ? 'expired' : 'invalid';
+      logSecurityEvent(req, res, { event: 'auth.token_rejected', reason });
       next(unauthorized('Invalid or expired session token'));
       return;
     }
@@ -65,6 +69,7 @@ export function authenticate(...allowedRoles: readonly TournamentRole[]): Reques
       isSessionRevoked(claims.tokenId),
     ]);
     if (version === null || version !== claims.version || revoked) {
+      logSecurityEvent(req, res, { event: 'auth.token_rejected', reason: 'ended' });
       next(unauthorized('The session is no longer valid – please sign in again'));
       return;
     }

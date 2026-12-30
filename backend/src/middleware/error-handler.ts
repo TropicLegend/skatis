@@ -3,6 +3,7 @@ import type { ErrorRequestHandler } from 'express';
 import { ZodError } from 'zod';
 import { HttpError } from '../lib/http-error.js';
 import { logger } from '../lib/logger.js';
+import { clientIp } from '../lib/security-log.js';
 
 interface ErrorResponseBody {
   error: {
@@ -133,16 +134,18 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   const { status, code, message, details } = mapError(error);
   const requestId = res.locals.requestId as string | undefined;
 
+  const context = {
+    requestId,
+    clientIp: clientIp(req),
+    method: req.method,
+    path: req.originalUrl,
+    status,
+    code,
+  };
   if (status >= 500) {
-    logger.error(
-      { requestId, method: req.method, path: req.originalUrl, status, code, err: error },
-      'request failed',
-    );
+    logger.error({ ...context, err: error as unknown }, 'request failed');
   } else {
-    logger.warn(
-      { requestId, method: req.method, path: req.originalUrl, status, code },
-      'request rejected',
-    );
+    logger.warn({ ...context, reason: message }, 'request rejected');
   }
 
   const retryAfter = retryAfterSeconds(status, details);

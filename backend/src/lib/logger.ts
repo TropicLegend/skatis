@@ -22,6 +22,9 @@ function prettyPrinterInstalled(): boolean {
 export const logger = pino({
   level: isTest ? 'silent' : env.LOG_LEVEL,
   base: null,
+  // Readable for people and for software: "error" instead of 50, ISO 8601 time.
+  timestamp: pino.stdTimeFunctions.isoTime,
+  formatters: { level: (label) => ({ level: label }) },
   ...(isProduction || isTest || !prettyPrinterInstalled()
     ? {}
     : {

@@ -600,13 +600,13 @@ export interface TournamentAuthentication {
 /**
  * Resolves the role granted by a password. Verifies both passwords before
  * answering so that the response time does not reveal which one matched.
- * Returns `null` for an unknown id as well, so the caller can answer with the
- * same 401 – that way the endpoint does not disclose which ids exist.
+ * Otherwise it says why – for the log only: the caller answers both with the same
+ * 401, so that the endpoint does not disclose which ids exist.
  */
 export async function authenticateTournament(
   tournamentId: string,
   password: string,
-): Promise<TournamentAuthentication | null> {
+): Promise<TournamentAuthentication | 'unknown_tournament' | 'wrong_password'> {
   const tournament = await prisma.tournament.findUnique({
     where: { id: tournamentId },
     select: { adminPasswordHash: true, passwordHash: true, sessionVersion: true },
@@ -616,7 +616,7 @@ export async function authenticateTournament(
     // Hash anyway – as often as for an existing tournament, so that an unknown
     // id costs the same amount of work.
     await Promise.all([hashPassword(password), hashPassword(password)]);
-    return null;
+    return 'unknown_tournament';
   }
 
   const [isAdmin, isMember] = await Promise.all([
@@ -626,5 +626,5 @@ export async function authenticateTournament(
 
   if (isAdmin) return { role: 'ADMIN', sessionVersion: tournament.sessionVersion };
   if (isMember) return { role: 'MEMBER', sessionVersion: tournament.sessionVersion };
-  return null;
+  return 'wrong_password';
 }
