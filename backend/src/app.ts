@@ -5,6 +5,7 @@ import { errorHandler } from './middleware/error-handler.js';
 import { notFoundHandler } from './middleware/not-found.js';
 import { requestId, requestLogger } from './middleware/request-context.js';
 import { securityHeaders } from './middleware/security-headers.js';
+import { storableText } from './middleware/storable-text.js';
 import { apiRouter } from './routes/index.js';
 
 export function createApp(): Express {
@@ -22,6 +23,8 @@ export function createApp(): Express {
   // The API speaks JSON only. Form bodies are not parsed: a form is the one thing
   // another website can post from a visitor's browser without asking first.
   app.use(express.json({ limit: '100kb' }));
+
+  app.use(storableText);
 
   app.use('/api', apiRouter);
 

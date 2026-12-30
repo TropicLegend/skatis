@@ -20,15 +20,11 @@ interface MappedError {
   details?: unknown;
 }
 
-interface BodyParserError extends Error {
-  status?: number;
-  type?: string;
-}
-
-function isBodyParserError(error: unknown): error is BodyParserError {
-  if (!(error instanceof Error)) return false;
-  const { type } = error as BodyParserError;
-  return type === 'entity.parse.failed' || type === 'entity.too.large';
+/** An error of Express or its body parser that says the request was at fault. */
+function requestErrorStatus(error: unknown): number | null {
+  if (!(error instanceof Error)) return null;
+  const { status } = error as Error & { status?: unknown };
+  return typeof status === 'number' && status >= 400 && status < 500 ? status : null;
 }
 
 function mapZodError(error: ZodError): MappedError {
@@ -94,11 +90,26 @@ export function mapError(error: unknown): MappedError {
     return { status: 500, code: 'INTERNAL_ERROR', message: 'Database query validation failed' };
   }
 
-  if (isBodyParserError(error)) {
-    if (error.type === 'entity.too.large') {
+  switch (requestErrorStatus(error)) {
+    case null:
+      break;
+    case 413:
       return { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' };
-    }
-    return { status: 400, code: 'BAD_REQUEST', message: 'Malformed JSON request body' };
+    case 415:
+      return {
+        status: 415,
+        code: 'UNSUPPORTED_MEDIA_TYPE',
+        message: 'The charset or encoding of the request body is not supported',
+      };
+    default:
+      return {
+        status: 400,
+        code: 'BAD_REQUEST',
+        message:
+          (error as { type?: unknown }).type === 'entity.parse.failed'
+            ? 'Malformed JSON request body'
+            : 'Malformed request',
+      };
   }
 
   return { status: 500, code: 'INTERNAL_ERROR', message: 'Internal server error' };

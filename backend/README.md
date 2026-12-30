@@ -2241,12 +2241,13 @@ Success:
 
 | Status | Code                  | Meaning                                                                                                             |
 | ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 400    | `BAD_REQUEST`         | Malformed JSON body                                                                                                 |
+| 400    | `BAD_REQUEST`         | Malformed JSON body or path, or characters that cannot be stored (NUL, half a surrogate pair)                                               |
 | 401    | `UNAUTHORIZED`        | Missing/invalid token, wrong id or password                                                                         |
 | 403    | `FORBIDDEN`           | Wrong role, wrong tournament, not a matchday                                                                        |
 | 404    | `NOT_FOUND`           | Unknown tournament, list or game                                                                                    |
 | 409    | `CONFLICT`            | Duplicate Serie/Tisch of a day, final list, list of a past day, unknown player, a game that violates the Skat rules |
 | 413    | `PAYLOAD_TOO_LARGE`   | Body larger than 100 kb                                                                                             |
+| 415    | `UNSUPPORTED_MEDIA_TYPE` | Unknown charset or `Content-Encoding` of the body |
 | 422    | `VALIDATION_ERROR`    | Payload or path/query validation failed                                                                             |
 | 429    | `TOO_MANY_REQUESTS`   | Too many wrong passwords for this tournament                                                                        |
 | 500    | `INTERNAL_ERROR`      | Unexpected server error                                                                                             |
