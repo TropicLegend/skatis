@@ -1,0 +1,7 @@
+# Lokale Kopie der Datenbank und die Compose-Datei mit ihren Zugangsdaten
+/data/
+/docker-compose.yml
+
+.env
+.env.*
+!.env.example
