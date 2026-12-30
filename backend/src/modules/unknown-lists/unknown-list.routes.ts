@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { withTournamentLock } from '../../lib/keyed-lock.js';
+import { changeTournament } from '../../lib/tournament-change.js';
 import { authenticate, currentAuth } from '../../middleware/authenticate.js';
 import { tournamentIdParams } from '../tournaments/tournament.schemas.js';
 import { unknownListEntrySchema, unknownListParams } from './unknown-list.schemas.js';
@@ -22,7 +22,7 @@ unknownListRouter.get('/', authenticate(), async (req, res) => {
 unknownListRouter.post('/', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const body = unknownListEntrySchema.parse(req.body ?? {});
-  const entry = await withTournamentLock(tournamentId, () =>
+  const entry = await changeTournament(tournamentId, () =>
     createUnknownList(tournamentId, body, currentAuth(req).role),
   );
   res.status(201).json({ data: entry });
@@ -31,7 +31,7 @@ unknownListRouter.post('/', authenticate('ADMIN'), async (req, res) => {
 unknownListRouter.put('/:entryId', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, entryId } = unknownListParams.parse(req.params);
   const body = unknownListEntrySchema.parse(req.body ?? {});
-  const entry = await withTournamentLock(tournamentId, () =>
+  const entry = await changeTournament(tournamentId, () =>
     updateUnknownList(tournamentId, entryId, body, currentAuth(req).role),
   );
   res.json({ data: entry });
@@ -39,7 +39,7 @@ unknownListRouter.put('/:entryId', authenticate('ADMIN'), async (req, res) => {
 
 unknownListRouter.delete('/:entryId', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, entryId } = unknownListParams.parse(req.params);
-  await withTournamentLock(tournamentId, () =>
+  await changeTournament(tournamentId, () =>
     deleteUnknownList(tournamentId, entryId, currentAuth(req).role),
   );
   res.status(204).end();

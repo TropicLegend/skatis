@@ -1,7 +1,9 @@
 import type { Tournament } from '@prisma/client';
+import { env } from '../../config/env.js';
 import { parseIsoDate } from '../../lib/dates.js';
 import { conflict, notFound } from '../../lib/http-error.js';
 import { prisma } from '../../lib/prisma.js';
+import { assertRoomInTournament } from '../../lib/tournament-limits.js';
 import type { TournamentRole } from '../../lib/tokens.js';
 import { recordAudit, type AuditDetailObject } from '../audit/audit-log.js';
 import { findPlayerOrThrow } from '../players/player.service.js';
@@ -61,6 +63,12 @@ export async function createUnknownList(
 ): Promise<UnknownListEntryDto> {
   const tournament = await enabledTournament(tournamentId);
   const player = await findPlayerOrThrow(tournament.id, input.playerName);
+
+  assertRoomInTournament(
+    'unknown lists',
+    await prisma.unknownListEntry.count({ where: { tournamentId: tournament.id } }),
+    env.MAX_UNKNOWN_LISTS_PER_TOURNAMENT,
+  );
 
   const created = toUnknownListEntryDto(
     await prisma.unknownListEntry.create({

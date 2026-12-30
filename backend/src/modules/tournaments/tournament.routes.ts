@@ -1,25 +1,22 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { env } from '../../config/env.js';
 import { unauthorized } from '../../lib/http-error.js';
-import { withTournamentLock } from '../../lib/keyed-lock.js';
+import { changeTournament } from '../../lib/tournament-change.js';
 import { issueSessionToken } from '../../lib/tokens.js';
 import { authenticate, currentAuth } from '../../middleware/authenticate.js';
-import { attemptLimiter, rateLimit } from '../../middleware/rate-limit.js';
+import { attemptLimiter } from '../../middleware/rate-limit.js';
 import { revokeSession } from '../../lib/revoked-sessions.js';
 import { auditRouter } from '../audit/audit.routes.js';
 import { listRouter } from '../lists/list.routes.js';
 import { playerRouter } from '../players/player.routes.js';
 import { playerParams } from '../players/player.schemas.js';
 import { unknownListRouter } from '../unknown-lists/unknown-list.routes.js';
+import { evaluate } from './evaluation.js';
 import {
   authenticateTournament,
   createTournament,
   deleteTournament,
   getTournament,
-  getTournamentStandings,
-  getStandingsHistory,
-  getPlayerStats,
-  getTournamentStatistics,
   listTournaments,
   updateTournament,
 } from './tournament.service.js';
@@ -35,12 +32,14 @@ import {
 
 export const tournamentRouter = Router();
 
-/** The two endpoints a session starts with need no token, so they are limited. */
-const createLimiter = rateLimit('create', env.RATE_LIMIT_MAX, env.RATE_LIMIT_WINDOW_MS);
-const loginLimiter = rateLimit('login', env.RATE_LIMIT_MAX, env.RATE_LIMIT_WINDOW_MS);
+/** Sends the finished JSON of an evaluation. */
+function sendJson(res: Response, body: Buffer): void {
+  res.type('json').send(body);
+}
+
 /**
- * Wrong passwords are also counted per tournament: guesses that come from many
- * addresses stay below the limit per address, but they all aim at one id.
+ * Wrong passwords are counted per tournament, no matter which address they come
+ * from: they all aim at one id.
  */
 const loginAttempts = attemptLimiter(env.LOGIN_FAILURE_MAX, env.RATE_LIMIT_WINDOW_MS);
 
@@ -50,7 +49,7 @@ const loginAttempts = attemptLimiter(env.LOGIN_FAILURE_MAX, env.RATE_LIMIT_WINDO
  * The response contains the generated `id` – show it in the frontend right
  * after creation, because it is required to log in afterwards.
  */
-tournamentRouter.post('/', createLimiter, async (req, res) => {
+tournamentRouter.post('/', async (req, res) => {
   const body = createTournamentSchema.parse(req.body ?? {});
   const tournament = await createTournament(body);
 
@@ -78,7 +77,7 @@ tournamentRouter.get('/', authenticate(), async (req, res) => {
  * passwords who they are. Which password was used decides the role inside the
  * returned token.
  */
-tournamentRouter.post('/:tournamentId/session', loginLimiter, async (req, res) => {
+tournamentRouter.post('/:tournamentId/session', async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const { password } = openSessionSchema.parse(req.body ?? {});
 
@@ -148,9 +147,9 @@ tournamentRouter.get('/:tournamentId/session', authenticate(), (req, res) => {
 tournamentRouter.get('/:tournamentId/standings', authenticate(), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const { groupId, grouped, asOf } = standingsQuery.parse(req.query);
-  const standings = await getTournamentStandings(tournamentId, { groupId, grouped, asOf });
+  const options = { groupId, grouped, asOf };
 
-  res.json({ data: standings });
+  sendJson(res, await evaluate({ kind: 'standings', tournamentId, options }));
 });
 
 /**
@@ -161,9 +160,9 @@ tournamentRouter.get('/:tournamentId/standings', authenticate(), async (req, res
 tournamentRouter.get('/:tournamentId/standings/history', authenticate(), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const { groupBy, groupId, grouped, asOf } = standingsHistoryQuery.parse(req.query);
-  const history = await getStandingsHistory(tournamentId, groupBy, { groupId, grouped, asOf });
+  const options = { groupId, grouped, asOf };
 
-  res.json({ data: history });
+  sendJson(res, await evaluate({ kind: 'history', tournamentId, groupBy, options }));
 });
 
 /**
@@ -177,9 +176,8 @@ tournamentRouter.get(
   authenticate(),
   async (req, res) => {
     const { tournamentId, playerName } = playerParams.parse(req.params);
-    const stats = await getPlayerStats(tournamentId, playerName);
 
-    res.json({ data: stats });
+    sendJson(res, await evaluate({ kind: 'player', tournamentId, playerName }));
   },
 );
 
@@ -190,9 +188,8 @@ tournamentRouter.get(
  */
 tournamentRouter.get('/:tournamentId/statistics', authenticate(), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
-  const stats = await getTournamentStatistics(tournamentId);
 
-  res.json({ data: stats });
+  sendJson(res, await evaluate({ kind: 'statistics', tournamentId }));
 });
 
 /**
@@ -203,7 +200,7 @@ tournamentRouter.get('/:tournamentId/statistics', authenticate(), async (req, re
 tournamentRouter.patch('/:tournamentId', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const body = updateTournamentSchema.parse(req.body ?? {});
-  const tournament = await withTournamentLock(tournamentId, () =>
+  const tournament = await changeTournament(tournamentId, () =>
     updateTournament(tournamentId, body, currentAuth(req).role),
   );
 

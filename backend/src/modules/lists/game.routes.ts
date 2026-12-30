@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { withTournamentLock } from '../../lib/keyed-lock.js';
+import { changeTournament } from '../../lib/tournament-change.js';
 import { authenticate, currentAuth } from '../../middleware/authenticate.js';
 import { gameSchema } from './game.schemas.js';
 import { createGame, deleteGame, getGame, listGames, replaceGame } from './game.service.js';
@@ -18,7 +18,7 @@ gameRouter.get('/', authenticate(), async (req, res) => {
 gameRouter.post('/', authenticate(), async (req, res) => {
   const { tournamentId, listId } = gamesParams.parse(req.params);
   const body = gameSchema.parse(req.body ?? {});
-  const game = await withTournamentLock(tournamentId, () =>
+  const game = await changeTournament(tournamentId, () =>
     createGame(tournamentId, listId, body, currentAuth(req).role),
   );
 
@@ -36,7 +36,7 @@ gameRouter.get('/:gameId', authenticate(), async (req, res) => {
 gameRouter.put('/:gameId', authenticate(), async (req, res) => {
   const { tournamentId, listId, gameId } = gameParams.parse(req.params);
   const body = gameSchema.parse(req.body ?? {});
-  const game = await withTournamentLock(tournamentId, () =>
+  const game = await changeTournament(tournamentId, () =>
     replaceGame(tournamentId, listId, gameId, body, currentAuth(req).role),
   );
 
@@ -45,7 +45,7 @@ gameRouter.put('/:gameId', authenticate(), async (req, res) => {
 
 gameRouter.delete('/:gameId', authenticate(), async (req, res) => {
   const { tournamentId, listId, gameId } = gameParams.parse(req.params);
-  await withTournamentLock(tournamentId, () =>
+  await changeTournament(tournamentId, () =>
     deleteGame(tournamentId, listId, gameId, currentAuth(req).role),
   );
 

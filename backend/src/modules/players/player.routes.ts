@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { withTournamentLock } from '../../lib/keyed-lock.js';
+import { changeTournament } from '../../lib/tournament-change.js';
 import { authenticate, currentAuth } from '../../middleware/authenticate.js';
 import { tournamentIdParams } from '../tournaments/tournament.schemas.js';
 import {
@@ -45,7 +45,7 @@ playerRouter.get('/groups', authenticate(), async (req, res) => {
 playerRouter.post('/groups', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const { name, rank } = createPlayerGroupSchema.parse(req.body ?? {});
-  const group = await withTournamentLock(tournamentId, () =>
+  const group = await changeTournament(tournamentId, () =>
     createPlayerGroup(tournamentId, name, rank, currentAuth(req).role),
   );
   res.status(201).json({ data: group });
@@ -54,7 +54,7 @@ playerRouter.post('/groups', authenticate('ADMIN'), async (req, res) => {
 playerRouter.patch('/groups/:groupId', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, groupId } = playerGroupParams.parse(req.params);
   const input = updatePlayerGroupSchema.parse(req.body ?? {});
-  const group = await withTournamentLock(tournamentId, () =>
+  const group = await changeTournament(tournamentId, () =>
     updatePlayerGroup(tournamentId, groupId, input, currentAuth(req).role),
   );
   res.json({ data: group });
@@ -63,7 +63,7 @@ playerRouter.patch('/groups/:groupId', authenticate('ADMIN'), async (req, res) =
 playerRouter.put('/groups/:groupId/players', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, groupId } = playerGroupParams.parse(req.params);
   const { playerNames } = setPlayerGroupMembersSchema.parse(req.body ?? {});
-  const group = await withTournamentLock(tournamentId, () =>
+  const group = await changeTournament(tournamentId, () =>
     setPlayerGroupMembers(tournamentId, groupId, playerNames, currentAuth(req).role),
   );
   res.json({ data: group });
@@ -71,7 +71,7 @@ playerRouter.put('/groups/:groupId/players', authenticate('ADMIN'), async (req, 
 
 playerRouter.delete('/groups/:groupId', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, groupId } = playerGroupParams.parse(req.params);
-  await withTournamentLock(tournamentId, () =>
+  await changeTournament(tournamentId, () =>
     deletePlayerGroup(tournamentId, groupId, currentAuth(req).role),
   );
   res.status(204).end();
@@ -85,7 +85,7 @@ playerRouter.delete('/groups/:groupId', authenticate('ADMIN'), async (req, res) 
 playerRouter.post('/', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId } = tournamentIdParams.parse(req.params);
   const body = createPlayerSchema.parse(req.body ?? {});
-  const player = await withTournamentLock(tournamentId, () =>
+  const player = await changeTournament(tournamentId, () =>
     createPlayer(tournamentId, body, currentAuth(req).role),
   );
 
@@ -96,7 +96,7 @@ playerRouter.post('/', authenticate('ADMIN'), async (req, res) => {
 playerRouter.patch('/:playerName/standing-visibility', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, playerName } = playerParams.parse(req.params);
   const { hiddenFromStandings } = playerStandingVisibilitySchema.parse(req.body ?? {});
-  const player = await withTournamentLock(tournamentId, () =>
+  const player = await changeTournament(tournamentId, () =>
     setPlayerStandingVisibility(
       tournamentId,
       playerName,
@@ -115,7 +115,7 @@ playerRouter.patch('/:playerName/standing-visibility', authenticate('ADMIN'), as
 playerRouter.patch('/:playerName', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, playerName } = playerParams.parse(req.params);
   const { name } = renamePlayerSchema.parse(req.body ?? {});
-  const player = await withTournamentLock(tournamentId, () =>
+  const player = await changeTournament(tournamentId, () =>
     renamePlayer(tournamentId, playerName, name, currentAuth(req).role),
   );
 
@@ -125,7 +125,7 @@ playerRouter.patch('/:playerName', authenticate('ADMIN'), async (req, res) => {
 /** Admin only: removes a player – only while they are not part of any list. */
 playerRouter.delete('/:playerName', authenticate('ADMIN'), async (req, res) => {
   const { tournamentId, playerName } = playerParams.parse(req.params);
-  await withTournamentLock(tournamentId, () =>
+  await changeTournament(tournamentId, () =>
     deletePlayer(tournamentId, playerName, currentAuth(req).role),
   );
 

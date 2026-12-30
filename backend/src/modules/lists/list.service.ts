@@ -1,7 +1,9 @@
 import type { GameList, ListStatus, Prisma, Tournament } from '@prisma/client';
+import { env } from '../../config/env.js';
 import { conflict, notFound } from '../../lib/http-error.js';
 import { parseIsoDate, todayIso, toIsoDate } from '../../lib/dates.js';
 import { prisma } from '../../lib/prisma.js';
+import { assertRoomInTournament } from '../../lib/tournament-limits.js';
 import type { TournamentRole } from '../../lib/tokens.js';
 import { recordAudit, type AuditDetails } from '../audit/audit-log.js';
 import { getTournamentRow } from '../tournaments/tournament.service.js';
@@ -495,6 +497,12 @@ export async function createList(
     input.tableLabel,
   );
   await assertSlotFree(tournament, matchday, input.series, input.table, input.tableLabel);
+
+  assertRoomInTournament(
+    'lists',
+    await prisma.gameList.count({ where: { tournamentId: tournament.id } }),
+    env.MAX_LISTS_PER_TOURNAMENT,
+  );
 
   const games = input.games ?? [];
   const players = await resolveTournamentPlayers(tournament.id, input.playerNames ?? []);

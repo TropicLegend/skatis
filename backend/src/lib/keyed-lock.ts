@@ -35,7 +35,10 @@ export async function withLock<T>(key: string, task: () => Promise<T>): Promise<
   }
 }
 
-/** Queues a change of a tournament behind the changes that are already running. */
+/**
+ * Queues a change of a tournament behind the changes that are already running. The
+ * routes use `changeTournament`, which also raises the revision of the tournament.
+ */
 export function withTournamentLock<T>(tournamentId: string, task: () => Promise<T>): Promise<T> {
   return withLock(`tournament:${tournamentId}`, task);
 }

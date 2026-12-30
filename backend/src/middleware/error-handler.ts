@@ -67,7 +67,8 @@ function mapPrismaError(error: Prisma.PrismaClientKnownRequestError): MappedErro
   }
 }
 
-function mapError(error: unknown): MappedError {
+/** The status and the envelope an error is answered with. */
+export function mapError(error: unknown): MappedError {
   if (error instanceof HttpError) {
     return {
       status: error.status,

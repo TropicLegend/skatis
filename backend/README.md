@@ -710,8 +710,7 @@ small are not (a roster, the games of one evening, the players of a lineup, the
 `lockReasons`).
 
 **Two endpoints before the first token.** `POST /tournaments` and
-`POST /tournaments/:tournamentId/session` are the only ones without a token, so
-they are [rate limited](#rate-limits). Everything else hangs off
+`POST /tournaments/:tournamentId/session` are the only ones without a token. Everything else hangs off
 `/tournaments/:tournamentId` and needs a bearer token. The tournament id is
 always part of the path, never of a body.
 
@@ -738,7 +737,7 @@ body.
 | POST   | `/tournaments`                       | –    | Creates a tournament and returns the generated `id` |
 | POST   | `/tournaments/:tournamentId/session` | –    | Opens a session with one of the two passwords       |
 
-Both need no token, so both are [rate limited](#rate-limits) per caller address.
+Both need no token. Wrong passwords are [limited](#rate-limits) per tournament.
 
 #### `POST /tournaments`
 
@@ -785,8 +784,7 @@ them and get them later with `PATCH /tournaments/:tournamentId`.
 on, and together with a password the only thing needed to log in. Names may
 repeat, so the id is what counts.
 
-**Errors:** `422` invalid payload – also when `password` equals `adminPassword`,
-`429` too many requests.
+**Errors:** `422` invalid payload – also when `password` equals `adminPassword`.
 
 #### `POST /tournaments/:tournamentId/session`
 
@@ -836,8 +834,8 @@ answer is the normalised one, so a client that sent a lower case id gets the
 canonical spelling back.
 
 **Errors:** `401` for an unknown id **and** for a wrong password (the endpoint does
-not reveal which tournaments exist), `422` invalid payload, `429` too many requests
-from this address **or** too many wrong passwords for this tournament (see
+not reveal which tournaments exist), `422` invalid payload, `429` too many
+wrong passwords for this tournament (see
 [Rate limits](#rate-limits); `Retry-After` and `details.retryAfterSeconds` say how
 long to wait).
 
@@ -2250,9 +2248,9 @@ Success:
 | 409    | `CONFLICT`            | Duplicate Serie/Tisch of a day, final list, list of a past day, unknown player, a game that violates the Skat rules |
 | 413    | `PAYLOAD_TOO_LARGE`   | Body larger than 100 kb                                                                                             |
 | 422    | `VALIDATION_ERROR`    | Payload or path/query validation failed                                                                             |
-| 429    | `TOO_MANY_REQUESTS`   | Rate limit of the endpoints without a token                                                                         |
+| 429    | `TOO_MANY_REQUESTS`   | Too many wrong passwords for this tournament                                                                        |
 | 500    | `INTERNAL_ERROR`      | Unexpected server error                                                                                             |
-| 503    | `SERVICE_UNAVAILABLE` | Database not reachable                                                                                              |
+| 503    | `SERVICE_UNAVAILABLE` | Database not reachable, or a tournament too large to be evaluated                                                             |
 
 Every response carries an `X-Request-Id` header (echoing a caller-provided
 `X-Request-Id` when it is a sane value) that also appears in the logs. Quote it
@@ -2425,38 +2423,27 @@ the score per game played, however many evenings somebody missed.
 
 ## Rate limits
 
-The two endpoints that need no token are limited per caller address, and wrong
-passwords are additionally counted per tournament:
+Only wrong passwords are limited. They are counted per tournament, no matter which
+address they come from:
 
-| Setting                | Default | Meaning                                                                   |
-| ---------------------- | ------- | ------------------------------------------------------------------------- |
-| `RATE_LIMIT_MAX`       | `20`    | requests per window and caller address, `0` disables the limit            |
-| `RATE_LIMIT_WINDOW_MS` | `60000` | length of the window in milliseconds                                      |
-| `LOGIN_FAILURE_MAX`    | `100`   | wrong passwords per window for **one tournament**, from any address; `0` disables it |
+| Setting                | Default | Meaning                                                         |
+| ---------------------- | ------- | --------------------------------------------------------------- |
+| `LOGIN_FAILURE_MAX`    | `100`   | wrong passwords per window for one tournament; `0` disables it  |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | length of the window in milliseconds                            |
 
-Exceeding one of them answers `429` with `Retry-After` (in seconds) and the usual
-error envelope. The counters live in the process, so with several instances the
-effective limits are multiplied by their number.
+Exceeding it answers `429` with `Retry-After` (in seconds) and the usual error
+envelope. A correct login gives its attempt back, so the people of a tournament
+never use the limit up. While it is used up, nobody can log in to that tournament
+until the window is over – sessions that are already open keep working. The
+counters live in the process, so with several instances the effective limit is
+multiplied by their number.
 
-- **Per address** – an IPv4 address counts for itself, an IPv6 address counts as
-  its `/64`: a caller owns that whole network and could otherwise use a fresh
-  address for every request.
-- **Per tournament** – guesses that are spread over many addresses stay below the
-  limit per address, but they all aim at one id. Only _wrong_ passwords count; a
-  correct login gives its attempt back, so the people of a tournament never use
-  the limit up. While it is used up, nobody can log in to that tournament until
-  the window is over – sessions that are already open keep working.
-
-**Behind a proxy the API has to know who the proxy is** (`TRUST_PROXY`). A proxy
-it does not know makes every caller look like that proxy: all of them share _one_
-limit, and a single client that keeps logging in wrongly locks everybody else out
-of the login. The default knows the usual chain – Cloudflare in front, a reverse
-proxy on the same host or in the `192.168.*` network – see
-[Configuration](#configuration) for anything else.
-
-Authenticated endpoints are not rate limited – they require a token, and the only
-way to get one is the login endpoint, which is limited. What a session can create
-is bounded instead: a list holds at most 200 games.
+There is no limit per caller address: creating tournaments, logging in to different
+tournaments and all authenticated endpoints are not limited by the API. Put such a
+limit into the reverse proxy if you need one. What a session can create is bounded:
+a list holds at most 200 games, and a tournament at most 2,000 players, 20,000 lists
+and 10,000 unknown lists (`MAX_…_PER_TOURNAMENT`). One more answers `409`; what is
+already there stays usable.
 
 ## Security notes
 
@@ -2469,9 +2456,8 @@ What the API already does:
 - A token is bound to one tournament: using it against another id answers `403`.
 - An unknown id and a wrong password both answer `401`, so login does not reveal
   which tournaments exist.
-- The endpoints without a token are rate limited per caller address, and wrong
-  passwords are counted per tournament – that slows password guessing down, also
-  when it comes from many addresses.
+- Wrong passwords are counted per tournament – that slows password guessing down,
+  also when it comes from many addresses.
 - The two passwords of a tournament have to differ, so the player password can
   never open the admin role.
 - No endpoint enumerates tournaments and every read requires a token.
@@ -2485,23 +2471,28 @@ What the API already does:
 - Changes of one tournament run one after the other (`lib/keyed-lock.ts`), so two
   requests that arrive together cannot both pass a check – two open lists for one
   table, or a list deleted as "empty" while its first game is entered.
+- Standings, their history, player pages and statistics are calculated in separate
+  processes (`lib/process-pool.ts`) with a heap and a time limit. A tournament that
+  is too large ends its own calculation with `503` and is refused for 30 seconds;
+  the API keeps running and answering everything else. Only one calculation per
+  tournament runs at a time, so one tournament cannot take all the processes.
+- Their results are kept in memory until something in the tournament changes: every
+  change raises `Tournament.revision` (`lib/tournament-change.ts`), and a result only
+  counts for the revision it was calculated with. The end of a matchday starts a new
+  calculation as well, because open lists count from then on. The revision is in the
+  database, so this also holds with several instances. After a change directly in the
+  database the old numbers can stay for up to an hour – raise `revision` by hand.
 - The API refuses to start with the `JWT_SECRET` placeholder of `.env.example`.
 
 What you have to do:
 
 - Serve the API over **HTTPS** – tokens and passwords travel inside the request.
   Terminating TLS at a reverse proxy is fine; set HSTS there.
-- Make sure **`TRUST_PROXY`** matches what is in front of the API. The default
-  trusts `loopback`, `192.168.0.0/16` and the proxies of Cloudflare; a reverse
-  proxy on another address (the `172.*` gateway of a Docker network, the `10.*`
-  pod network of a cluster) has to be added. The rate limits count per caller
-  address – with a proxy that is not trusted all callers share one limit, with
-  one that is trusted wrongly a caller can pick its own address. Check it once:
-  two connections must not share a `429`.
-- Do not let anything but your proxy reach the API. Whoever connects from a
-  trusted range decides which address the API counts: a machine in the
-  `192.168.*` network that talks to the API directly, or – when the origin is
-  open to the internet – another Cloudflare customer who points a Worker at it.
+- The API does not limit requests per caller address. Limit `POST /api/tournaments`
+  and the login in the reverse proxy if the API is open to the internet.
+- If something in front of the API needs its `X-Forwarded-For` to be believed, name
+  that proxy in **`TRUST_PROXY`** – and only that one: whoever connects from a
+  trusted address decides which address the API sees as the caller.
 - Set **`CORS_ORIGIN`** to the origin of your frontend instead of `*`.
 - Keep `JWT_SECRET` secret and random (at least 32 characters): whoever knows it
   can mint tokens for any tournament. Never bake a `.env` into an image – the
@@ -2517,12 +2508,12 @@ Known limitations:
   the session version of its tournament and a request with an older version is
   rejected. Deleting a tournament does not revoke tokens, but they become worthless:
   the middleware answers `401` for a tournament that does not exist any more.
-- The rate limiter and the queue for changes count per process, not across
+- The login limit and the queue for changes count per process, not across
   instances.
 - The admin password cannot be replaced. If it leaks, the tournament has to be
   moved to a new one – there is no way to lock the old password out.
 - The per-tournament login limit can be turned against a tournament: whoever
-  knows its id and keeps sending wrong passwords from several addresses blocks
+  knows its id and keeps sending wrong passwords blocks
   new logins while they do. Open sessions are not affected; raise or disable
   `LOGIN_FAILURE_MAX` if that matters more than the cap on guessing.
 - The tournament id is not a secret: it is shown in the frontend and acts as the
@@ -2559,12 +2550,10 @@ Known limitations:
 | `422 The player password must differ from the admin password`                     | one password for both roles would make every member an admin – choose another player password                          |
 | `422 This name is reserved`                                                       | `.`, `..` and `__proto__` cannot be player names                                                                         |
 | `429 Too many failed attempts`                                                    | too many wrong passwords for this tournament (`LOGIN_FAILURE_MAX`) – wait for `Retry-After` seconds                      |
-| everybody gets `429` on the login although only one client misbehaves             | the API counts a proxy instead of the callers – add the address of that proxy to `TRUST_PROXY` (see [Configuration](#configuration)) |
 | startup aborts with `… is no address, subnet or known name`                       | an entry of `TRUST_PROXY` has a typo – write subnets as `192.168.0.0/16`, not `192.168.*`                               |
 | startup aborts with `JWT_SECRET still is the placeholder of .env.example`         | generate a secret: `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`                     |
 | `404 List … does not exist in this tournament`                                    | the `:listId` is wrong or the list was deleted – fetch the lists of the evening with `GET /lists?matchday=…`            |
 | `422` with `details.issues[].path`                                                | the field named in `path` is wrong                                                                                      |
-| `429 Too many requests`                                                           | wait for `Retry-After` seconds                                                                                          |
 | `503 Database is unavailable`                                                     | check `DATABASE_URL` and `GET /api/health/ready`                                                                        |
 | startup aborts with `database schema could not be prepared`                       | the database was unreachable or the user may not migrate: fix it, apply migrations manually or set `AUTO_MIGRATE=false` |
 | `npm install` ends in `Failed to fetch sha256 checksum … linux-nixos … 404`       | NixOS has no prebuilt Prisma engines – see [NixOS](#nixos-there-are-no-prebuilt-prisma-engines): `--ignore-scripts`, Docker, or the engines of nixpkgs |
@@ -2582,10 +2571,16 @@ All settings come from the environment – see `.env.example`:
 | `JWT_EXPIRES_IN`       | `12h`              | Token lifetime                                                         |
 | `LOG_LEVEL`            | `info`             | `fatal`…`trace` or `silent`                                            |
 | `CORS_ORIGIN`          | `*`                | Comma separated origins or `*`                                         |
-| `RATE_LIMIT_MAX`       | `20`               | Requests per window for the endpoints without a token, `0` disables it |
-| `RATE_LIMIT_WINDOW_MS` | `60000`            | Length of that window in milliseconds                                  |
+| `RATE_LIMIT_WINDOW_MS` | `60000`            | Length of the window of `LOGIN_FAILURE_MAX` in milliseconds            |
 | `LOGIN_FAILURE_MAX`    | `100`              | Wrong passwords per window for one tournament, `0` disables it         |
-| `TRUST_PROXY`          | `loopback, 192.168.0.0/16, cloudflare` | Which proxies may report the address of a caller – see below |
+| `TRUST_PROXY`          | `false`            | Addresses of the trusted reverse proxies – see below                   |
+| `EVALUATION_WORKERS`   | `2`                | Processes that calculate standings and statistics                      |
+| `EVALUATION_MEMORY_MB` | `128`              | Heap limit of one of these processes in MB                             |
+| `EVALUATION_TIMEOUT_MS` | `30000`           | How long one calculation may take before it is ended                   |
+| `EVALUATION_CACHE_MB`  | `32`               | Memory for finished results in MB, `0` calculates them every time      |
+| `MAX_PLAYERS_PER_TOURNAMENT` | `2000`       | Players one tournament may hold                                        |
+| `MAX_LISTS_PER_TOURNAMENT` | `20000`        | Lists one tournament may hold                                          |
+| `MAX_UNKNOWN_LISTS_PER_TOURNAMENT` | `10000` | Unknown lists one tournament may hold                                 |
 | `TZ`                   | system             | Timezone that decides the current matchday (the Docker image defaults to `Europe/Berlin`) |
 | `AUTO_MIGRATE`         | `true`             | Apply pending migrations on startup (`false` skips it)                 |
 
@@ -2595,30 +2590,21 @@ Invalid configuration aborts startup with a list of the offending variables.
 [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html) setting and
 decides whose `X-Forwarded-For` is believed:
 
-| Value                                            | Use it when                                                                  |
-| ------------------------------------------------ | ---------------------------------------------------------------------------- |
-| `loopback, 192.168.0.0/16, cloudflare` (default) | Cloudflare in front, a reverse proxy on the same host or in the `192.168.*` network – or any part of that chain |
-| `false`                                          | callers connect to the API directly, there is no proxy                       |
-| `1`, `2`, …                                      | that many proxies are in front of the API, whatever their addresses          |
-| `loopback, 172.16.0.0/12, cloudflare`            | a list of your own: addresses, subnets (IPv4 or IPv6) and the names below    |
+| Value                                | Use it when                                                       |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `false` (default)                    | no proxy is trusted; the caller is whoever connects to the API    |
+| `192.168.1.20, 10.0.0.0/8, loopback` | the proxies in front of the API: addresses and subnets (IPv4 or IPv6) and the names below, comma separated |
+| `1`, `2`, …                          | that many proxies are in front of the API, whatever their addresses |
 
-The names a list may contain: `loopback` (`127.0.0.0/8`, `::1`), `linklocal`,
-`uniquelocal` (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and
-`cloudflare` – the 15 IPv4 and 7 IPv6 ranges Cloudflare publishes at
-<https://www.cloudflare.com/ips/>, kept in `src/config/cloudflare-ips.ts` (read on
-2026-10-08; compare them with that page when Cloudflare announces a change). A
-value of your own **replaces** the default, so repeat what you still need. An
-entry that is no address, subnet or known name aborts startup.
+The names a list may contain: `loopback` (`127.0.0.0/8`, `::1`), `linklocal` and
+`uniquelocal` (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). An
+entry that is no address, subnet or known name aborts startup. With a CDN in front,
+list its published ranges yourself – the name `cloudflare` of earlier versions does
+not exist any more.
 
 Express reads `X-Forwarded-For` from the API outwards and takes the first address
-that is _not_ in the list for the caller. A caller therefore cannot choose its
-address by sending the header itself: Cloudflare appends the address the request
-really came from, and that is where the walk stops.
-
-`true` (believe everybody) is refused: every caller could then choose its own
-address and walk around the rate limit. With the API in a container the reverse
-proxy often connects from the gateway of the Docker network (`172.*`) or from the
-pod network of a cluster (`10.*`) – neither is part of the default, add it.
+that is _not_ in the list for the caller, so a caller cannot choose its address by
+sending the header itself. `true` (believe everybody) is refused for that reason.
 
 ## Project structure
 
@@ -2634,14 +2620,18 @@ backend/
 │   ├── lib/                    # dates, errors, logger, migrations, passwords,
 │   │                           # prisma, revoked sessions, session version,
 │   │                           # tokens, tournament id generation, the queue
-│   │                           # for changes of one tournament (keyed-lock)
+│   │                           # for changes of one tournament (keyed-lock), the
+│   │                           # worker processes (process-pool), finished results
+│   │                           # (result-cache)
 │   ├── middleware/             # auth, cors, error handler, request context,
-│   │                           # not found, rate limits, security headers
+│   │                           # not found, login limit, security headers
 │   ├── modules/
 │   │   ├── audit/              # the change log ("Protokoll") of a tournament
 │   │   ├── rules/              # the rules of the game as read-only data (/rules)
 │   │   ├── tournaments/        # schemas, service, routes
 │   │   │   ├── tournament.routes.ts   # /tournaments, /tournaments/:id
+│   │   │   ├── evaluation.ts          # runs standings and statistics in worker processes
+│   │   │   ├── evaluation.worker.ts   # what such a process does
 │   │   │   ├── standings.ts           # the standing over all matchdays
 │   │   │   ├── player-stats.ts        # how one player took part in the rounds
 │   │   │   └── tournament-stats.ts    # whole-tournament totals and distributions
@@ -2673,7 +2663,7 @@ envelope). The pure rule modules are covered as well: the Skat rules incl. the
 Spielwert, the Geber rule and the round preview, the result table and the
 progression, the standing and its history, the player statistics, the list locks
 with the date arithmetic behind them, the change log entries and the renaming of
-the names inside the games, the rate limits, the queue for changes and the
+the names inside the games, the login limit, the queue for changes and the
 validation of the configuration. Business logic that needs PostgreSQL – the Prisma
 queries of the services – has to be exercised against a real instance.
 
@@ -2691,11 +2681,15 @@ queries of the services – has to be exercised against a real instance.
   [Database migrations](#database-migrations)), so no separate step is required.
   To keep schema changes out of the application container, run `npm run db:deploy`
   beforehand and start with `AUTO_MIGRATE=false`.
+- Before raising `MAX_LISTS_PER_TOURNAMENT`, raise `EVALUATION_TIMEOUT_MS` as well:
+  20,000 lists with 36 games each took about 9 seconds on a fast desktop, and the
+  time grows with the number of games.
+- Plan the memory: besides the API itself there are up to `EVALUATION_WORKERS`
+  processes, each with a heap of up to `EVALUATION_MEMORY_MB` plus roughly 100 MB. The
+  memory limit of the container has to cover that.
 - The database user needs `CREATE`/`ALTER` rights on the schema for automatic
   migrations; without them start with `AUTO_MIGRATE=false`.
 - `SIGINT`/`SIGTERM` trigger a graceful shutdown (stop accepting requests, close
   the Prisma pool, force exit after 10 s).
-- Run behind a TLS terminating proxy; tokens are sent as bearer headers. The API
-  has to trust that proxy (`TRUST_PROXY`), or the rate limits count the proxy
-  instead of the callers – the default covers Cloudflare, `loopback` and
-  `192.168.*`.
+- Run behind a TLS terminating proxy; tokens are sent as bearer headers. Name
+  that proxy in `TRUST_PROXY` if its `X-Forwarded-For` should be believed.

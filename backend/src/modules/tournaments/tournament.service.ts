@@ -207,53 +207,44 @@ export async function getTournamentRow(tournamentId: string): Promise<Tournament
  * `loadCountedResults` reads that input once for the standing and for its history
  * (`getStandingsHistory`), so the two views can never describe different data.
  */
-interface StandingsOptions {
+export interface StandingsOptions {
   groupId?: string;
   grouped?: boolean;
   asOf?: string;
 }
 
-async function loadCountedResults(tournamentId: string, groupId?: string): Promise<CountedResults> {
-  const tournament = await getTournamentRow(tournamentId);
-  if (groupId) {
-    const group = await prisma.playerGroup.findFirst({
-      where: { id: groupId, tournamentId: tournament.id },
-      select: { id: true },
-    });
-    if (!group) throw notFound('Player group does not exist in this tournament');
-  }
+/** How many lists are read – and held in memory with all their games – at once. */
+const LIST_BATCH = 500;
 
-  const [roster, lists, allMatchdays, entryRows] = await Promise.all([
-    prisma.player.findMany({
-      where: { tournamentId: tournament.id },
+/**
+ * The counted lists of a tournament, oldest matchday first: their result tables and
+ * their games. They are read in batches, because the rows of a large tournament do
+ * not fit into the memory of a worker at the same time.
+ */
+async function loadCountedLists(
+  tournament: Tournament,
+): Promise<{ results: ListResultsDto[]; games: StatGame[] }> {
+  // A list counts once it was handed in – or once its day is over, which
+  // with a playing time is the moment its "bis" has passed.
+  const playingFrom = parseIsoDate(playingFromIso(matchdayWindowsOf(tournament.matchdayWindows)));
+  const counts: Prisma.GameListWhereInput = {
+    OR: [{ status: 'SUBMITTED' }, { matchday: { lt: playingFrom } }],
+  };
+
+  const results: ListResultsDto[] = [];
+  const games: StatGame[] = [];
+  // Most games of a tournament equal another one in everything the statistics look
+  // at. Equal games share one object, so a game costs a reference.
+  const knownGames = new Map<string, StatGame>();
+
+  let after: Prisma.GameListWhereInput = {};
+  for (;;) {
+    const lists = await prisma.gameList.findMany({
+      where: { tournamentId: tournament.id, AND: [counts, after] },
+      orderBy: [{ matchday: 'asc' }, { id: 'asc' }],
+      take: LIST_BATCH,
       select: {
-        name: true,
-        hiddenFromStandings: true,
-        groups: {
-          select: {
-            groupId: true,
-            group: { select: { name: true, rank: true } },
-          },
-        },
-      },
-      orderBy: { name: 'asc' },
-    }),
-    prisma.gameList.findMany({
-      where: {
-        tournamentId: tournament.id,
-        // A list counts once it was handed in – or once its day is over, which
-        // with a playing time is the moment its "bis" has passed.
-        OR: [
-          { status: 'SUBMITTED' },
-          {
-            matchday: {
-              lt: parseIsoDate(playingFromIso(matchdayWindowsOf(tournament.matchdayWindows))),
-            },
-          },
-        ],
-      },
-      orderBy: { matchday: 'asc' },
-      select: {
+        id: true,
         matchday: true,
         lineup: {
           orderBy: { position: 'asc' },
@@ -276,7 +267,64 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
           },
         },
       },
+    });
+
+    for (const list of lists) {
+      // A sheet without its players has nothing to score: no game can be entered
+      // before the lineup is complete. Such a list is left out instead of being
+      // counted as an evening – and it can never take the standing down with it.
+      if (list.lineup.length < MIN_LINEUP || list.lineup.length > MAX_LINEUP) continue;
+
+      results.push(
+        scoreList(
+          list.lineup.map((entry) => entry.player.name),
+          list.games,
+          toIsoDate(list.matchday),
+          tournament.opponentBonusVariant,
+        ),
+      );
+      for (const { gameValue: _gameValue, ...game } of list.games) {
+        const key = JSON.stringify(game);
+        const known = knownGames.get(key);
+        if (known === undefined) knownGames.set(key, game);
+        games.push(known ?? game);
+      }
+    }
+
+    const last = lists.at(-1);
+    if (last === undefined || lists.length < LIST_BATCH) return { results, games };
+    after = {
+      OR: [{ matchday: { gt: last.matchday } }, { matchday: last.matchday, id: { gt: last.id } }],
+    };
+  }
+}
+
+async function loadCountedResults(tournamentId: string, groupId?: string): Promise<CountedResults> {
+  const tournament = await getTournamentRow(tournamentId);
+  if (groupId) {
+    const group = await prisma.playerGroup.findFirst({
+      where: { id: groupId, tournamentId: tournament.id },
+      select: { id: true },
+    });
+    if (!group) throw notFound('Player group does not exist in this tournament');
+  }
+
+  const [roster, counted, allMatchdays, entryRows] = await Promise.all([
+    prisma.player.findMany({
+      where: { tournamentId: tournament.id },
+      select: {
+        name: true,
+        hiddenFromStandings: true,
+        groups: {
+          select: {
+            groupId: true,
+            group: { select: { name: true, rank: true } },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
     }),
+    loadCountedLists(tournament),
     prisma.gameList.groupBy({
       by: ['matchday'],
       where: { tournamentId: tournament.id },
@@ -292,22 +340,6 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
       : [],
   ]);
   const unknownLists = entryRows.map(toUnknownListEntryDto);
-
-  // A sheet without its players has nothing to score: no game can be entered
-  // before the lineup is complete. Such a list is left out instead of being
-  // counted as an evening – and it can never take the standing down with it.
-  const scorable = lists.filter(
-    (list) => list.lineup.length >= MIN_LINEUP && list.lineup.length <= MAX_LINEUP,
-  );
-
-  const matchdays = scorable.map((list) =>
-    scoreList(
-      list.lineup.map((entry) => entry.player.name),
-      list.games,
-      toIsoDate(list.matchday),
-      tournament.opponentBonusVariant,
-    ),
-  );
 
   const visiblePlayers = roster.filter(
     (player) =>
@@ -325,8 +357,8 @@ async function loadCountedResults(tournamentId: string, groupId?: string): Promi
     roster: roster.map((player) => player.name),
     visibleRoster: visiblePlayers.map((player) => player.name),
     groups,
-    results: matchdays,
-    games: scorable.flatMap((list) => list.games),
+    results: counted.results,
+    games: counted.games,
     unknownLists,
     availableMatchdays: [
       ...new Set([

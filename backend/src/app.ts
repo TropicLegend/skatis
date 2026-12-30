@@ -11,9 +11,8 @@ export function createApp(): Express {
   const app = express();
 
   app.disable('x-powered-by');
-  // Who may report the address of a caller (`X-Forwarded-For`). The rate limits
-  // count per address, so behind a proxy this has to name the proxy – see
-  // `TRUST_PROXY` in the README.
+  // The reverse proxies whose `X-Forwarded-*` headers are believed (`req.ip`) –
+  // named by the operator, see `TRUST_PROXY` in the README.
   app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(requestId);

@@ -123,6 +123,14 @@ function round2(value: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
+/** The latest day of the entries, `null` without any. ISO dates sort as strings. */
+function latestDay(entries: readonly { matchday: string }[]): string | null {
+  return entries.reduce<string | null>(
+    (latest, { matchday }) => (latest === null || matchday > latest ? matchday : latest),
+    null,
+  );
+}
+
 /** The numbers a player collected over the counted lists. */
 interface Account {
   gamesPlayed: number;
@@ -241,20 +249,23 @@ export function tournamentStandings(
     return b.average - a.average || a.name.localeCompare(b.name);
   });
 
-  // Was der letzte Spieltag gebracht hat, ist die Differenz zum Spieltag davor im
-  // Verlauf. Ein einzelner Abend berichtet sein ganzes Ergebnis: alles, was seit
-  // dem Start dazukam.
+  // Was der letzte Spieltag gebracht hat, ist die Summe seiner Ergebnisse. Ein
+  // einzelner Abend berichtet sein ganzes Ergebnis: alles, was seit dem Start dazukam.
   // Maßgeblich ist der letzte Tag mit einer Liste; nur ohne jede Liste zählt der
   // letzte Tag der unbekannten Listen.
-  const history = standingsHistory(tournamentId, names, lists, 'matchday', [], unknownLists);
-  const listDays = new Set(lists.map((list) => list.matchday));
-  const latestIndex = history.buckets.findLastIndex(
-    (bucket) => listDays.size === 0 || listDays.has(bucket.key),
-  );
-  const latest = history.buckets[latestIndex];
-  const beforeLatest = history.buckets[latestIndex - 1];
+  const lastDay = latestDay(lists) ?? latestDay(unknownLists);
+  const lastChanges = new Map<string, number>();
+  const addChange = (name: string, points: number) =>
+    lastChanges.set(name, (lastChanges.get(name) ?? 0) + points);
+  for (const list of lists) {
+    if (list.matchday !== lastDay) continue;
+    for (const player of list.players) addChange(player.name, player.total);
+  }
+  for (const entry of unknownLists) {
+    if (entry.matchday === lastDay) addChange(entry.playerName, entry.points);
+  }
   const lastChange = (name: string): number | null =>
-    latest === undefined ? null : (latest.score[name] ?? 0) - (beforeLatest?.score[name] ?? 0);
+    lastDay === null ? null : (lastChanges.get(name) ?? 0);
 
   // Equal averages share a rank, the next one continues after them.
   let rank = 0;
@@ -398,6 +409,12 @@ export function standingsHistory(
     dayLists.push(list);
     listsByDay.set(list.matchday, dayLists);
   }
+  const unknownByDay = new Map<string, UnknownListResult[]>();
+  for (const entry of unknownLists) {
+    const dayEntries = unknownByDay.get(entry.matchday) ?? [];
+    dayEntries.push(entry);
+    unknownByDay.set(entry.matchday, dayEntries);
+  }
   const timeline = [
     ...new Set([
       ...listDays,
@@ -420,8 +437,8 @@ export function standingsHistory(
       }
     }
 
-    for (const entry of unknownLists) {
-      if (entry.matchday !== day || !Object.hasOwn(score, entry.playerName)) continue;
+    for (const entry of unknownByDay.get(day) ?? []) {
+      if (!Object.hasOwn(score, entry.playerName)) continue;
 
       score[entry.playerName] = (score[entry.playerName] ?? 0) + entry.points;
       gamesPlayed[entry.playerName] = (gamesPlayed[entry.playerName] ?? 0) + entry.games;

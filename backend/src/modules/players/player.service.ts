@@ -1,6 +1,8 @@
 import type { Player, PlayerGroup } from '@prisma/client';
+import { env } from '../../config/env.js';
 import { conflict, notFound } from '../../lib/http-error.js';
 import { prisma } from '../../lib/prisma.js';
+import { assertRoomInTournament } from '../../lib/tournament-limits.js';
 import type { TournamentRole } from '../../lib/tokens.js';
 import { recordAudit } from '../audit/audit-log.js';
 import { getTournamentRow } from '../tournaments/tournament.service.js';
@@ -242,6 +244,12 @@ export async function createPlayer(
   if (existing) {
     throw conflict(`"${input.name}" is already a player of this tournament`);
   }
+
+  assertRoomInTournament(
+    'players',
+    await prisma.player.count({ where: { tournamentId: tournament.id } }),
+    env.MAX_PLAYERS_PER_TOURNAMENT,
+  );
 
   const player = await prisma.player.create({
     data: { tournamentId: tournament.id, name: input.name },

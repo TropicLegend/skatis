@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { CLOUDFLARE_PROXY_RANGES } from './cloudflare-ips.js';
 
 /**
  * Reads a boolean from the environment. `z.coerce.boolean()` cannot be used for
@@ -26,24 +25,15 @@ const PLACEHOLDER_SECRET = /^replace-me/i;
  * * `false` – nobody; `req.ip` is the address of the socket
  * * a number – that many hops in front of the API (`1` = one reverse proxy,
  *   `2` = a CDN in front of a reverse proxy)
- * * a list of addresses and subnets (`192.168.0.0/16`, `2001:db8::/32`) and of
- *   the names `loopback`, `linklocal`, `uniquelocal` and `cloudflare` – only
- *   those proxies are trusted. `cloudflare` stands for the published ranges of
- *   Cloudflare's proxies (`cloudflare-ips.ts`).
+ * * a list of addresses and subnets (`203.0.113.10`, `192.168.0.0/16`,
+ *   `2001:db8::/32`) and of the names `loopback`, `linklocal` and
+ *   `uniquelocal` – only those proxies are trusted
  *
- * `true` (trust everything) is refused: every caller could then pick its own
- * address and walk around the rate limit.
+ * Nobody is trusted unless the operator names them: only they know what stands in
+ * front of the API. `true` (trust everything) is refused, because every caller
+ * could then pick its own address.
  */
 const PROXY_NAMES = new Set(['loopback', 'linklocal', 'uniquelocal']);
-const CLOUDFLARE_NAME = 'cloudflare';
-
-/**
- * The default covers the usual chain without any setting: Cloudflare in front,
- * a reverse proxy on the same host or in the private `192.168.*` network behind
- * it. Express walks `X-Forwarded-For` from the API outwards and stops at the
- * first address that is none of these – that one is the caller.
- */
-export const DEFAULT_TRUST_PROXY = 'loopback, 192.168.0.0/16, cloudflare';
 
 /** An address or a subnet in CIDR notation, IPv4 or IPv6. */
 function isAddressOrSubnet(entry: string): boolean {
@@ -57,17 +47,13 @@ function isAddressOrSubnet(entry: string): boolean {
   return /^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128);
 }
 
-/** The entries of a proxy list, `cloudflare` replaced by its ranges. */
+/** The entries of a proxy list, each of them once. */
 function proxyList(value: string): string[] {
   const entries = value
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean)
-    .flatMap((entry) => {
-      const name = entry.toLowerCase();
-      if (name === CLOUDFLARE_NAME) return [...CLOUDFLARE_PROXY_RANGES];
-      return PROXY_NAMES.has(name) ? [name] : [entry];
-    });
+    .map((entry) => (PROXY_NAMES.has(entry.toLowerCase()) ? entry.toLowerCase() : entry));
 
   return [...new Set(entries)];
 }
@@ -92,7 +78,7 @@ const trustProxySchema = z
         code: 'custom',
         message:
           `"${entry}" is no address, subnet or known name ` +
-          '(loopback, linklocal, uniquelocal, cloudflare)',
+          '(loopback, linklocal, uniquelocal)',
       });
       return z.NEVER;
     }
@@ -113,16 +99,30 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().min(1).default('12h'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   CORS_ORIGIN: z.string().default('*'),
-  /** Requests per window for the endpoints that need no token. `0` disables it. */
-  RATE_LIMIT_MAX: z.coerce.number().int().min(0).default(20),
-  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   /**
    * Wrong passwords per window for one tournament, no matter where they come
-   * from – what the limit per address cannot see. `0` disables it.
+   * from. `0` disables it.
    */
   LOGIN_FAILURE_MAX: z.coerce.number().int().min(0).default(100),
+  /** Length of the window `LOGIN_FAILURE_MAX` counts in. */
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   /** Who may report the address of a caller – see `trustProxySchema`. */
-  TRUST_PROXY: trustProxySchema.prefault(DEFAULT_TRUST_PROXY),
+  TRUST_PROXY: trustProxySchema.prefault('false'),
+  /**
+   * How much one tournament may hold – far more than a tournament of several years
+   * needs, and still little enough to be evaluated.
+   */
+  MAX_PLAYERS_PER_TOURNAMENT: z.coerce.number().int().min(1).default(2_000),
+  MAX_LISTS_PER_TOURNAMENT: z.coerce.number().int().min(1).default(20_000),
+  MAX_UNKNOWN_LISTS_PER_TOURNAMENT: z.coerce.number().int().min(1).default(10_000),
+  /** Processes that calculate standings and statistics – see `modules/tournaments/evaluation.ts`. */
+  EVALUATION_WORKERS: z.coerce.number().int().min(1).max(64).default(2),
+  /** Heap limit of one of them in MB. */
+  EVALUATION_MEMORY_MB: z.coerce.number().int().min(64).default(128),
+  /** Memory for finished evaluations in MB. `0` calculates every time. */
+  EVALUATION_CACHE_MB: z.coerce.number().int().min(0).default(32),
+  /** How long one evaluation may take before it is ended. */
+  EVALUATION_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
   /** Apply pending database migrations before the server starts serving. */
   AUTO_MIGRATE: booleanSchema.default(true),
 });
